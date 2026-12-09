@@ -6,7 +6,7 @@ Brauzerda yuz bo'yicha tekshiruv (Angular, [face-api.js](https://github.com/just
 2. **Verify:** olingan kadrlar bazadagi rasm bilan solishtiriladi va `PASS`, `SHUBHALI` yoki `FAIL` natija qaytadi.
 
 Bu kod BAM tizimida (kelajak.uzedu.uz) kuniga 10 000 dan ortiq tekshiruvda ishlaydi.
-Misol: [DEMO](https://utamuratov.uz/face-id/), manba kodi repo'dagi `src/app/` papkasida.
+Misol: [DEMO](https://utamuratov.github.io/face-id/), manba kodi repo'dagi `src/app/` papkasida.
 
 ## O'rnatish
 
