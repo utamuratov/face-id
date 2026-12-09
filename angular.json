@@ -23,6 +23,11 @@
               {
                 "glob": "**/*",
                 "input": "public"
+              },
+              {
+                "glob": "*",
+                "input": "projects/ngx-face-id/models",
+                "output": "models"
               }
             ],
             "styles": [

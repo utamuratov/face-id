@@ -56,7 +56,7 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
   private liveness = inject(LivenessService);
 
   @ViewChild('video') videoRef!: ElementRef<HTMLVideoElement>;
-  intervalId: any;
+  intervalId?: ReturnType<typeof setInterval>;
 
   private attemptsImages: Blob[] = [];
   capturedImages = output<Blob[]>();
@@ -96,6 +96,7 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
       return '';
     }
 
+    // IF FACE IS VALID
     switch (this.currentStep()) {
       case 'CHALLENGE':
         return this.getChallengeText();
@@ -122,9 +123,9 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
 
     switch (direction) {
       case 'LEFT':
-        return '⬅️ Yuzingizni chapga buring';
+        return '⬅️ Kameraga qarang va yuzingizni chapga buring';
       case 'RIGHT':
-        return "➡️ Yuzingizni o'ngga buring";
+        return "➡️ Kameraga qarang va yuzingizni o'ngga buring";
       // case 'UP':
       //     return '⬆️ Yuqoriga qarang';
       // case 'DOWN':
@@ -171,7 +172,7 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
           this.sendToBackend(blob);
         }
       }
-    }, 400);
+    }, 300);
   }
 
   async openCamera() {
@@ -223,7 +224,7 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
   private cleanup() {
     if (this.intervalId) {
       clearInterval(this.intervalId);
-      this.intervalId = null;
+      this.intervalId = undefined;
     }
 
     const video = this.videoRef?.nativeElement;
