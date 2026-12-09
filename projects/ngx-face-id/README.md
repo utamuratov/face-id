@@ -5,7 +5,6 @@ Brauzerda yuz bo'yicha tekshiruv (Angular, [face-api.js](https://github.com/just
 1. **Liveness:** kamera ochiladi, odam yuzini ovalga joylaydi, tasodifiy tomonga boshini buradi, ko'zini yumib ochadi, 2 soniya qimirlamay turadi. Shu jarayonda bir nechta kadr olinadi.
 2. **Verify:** olingan kadrlar bazadagi rasm bilan solishtiriladi va `PASS`, `SHUBHALI` yoki `FAIL` natija qaytadi.
 
-Bu kod BAM tizimida (kelajak.uzedu.uz) kuniga 10 000 dan ortiq tekshiruvda ishlaydi.
 Misol: [DEMO](https://utamuratov.github.io/face-id/), manba kodi repo'dagi `src/app/` papkasida.
 
 ## O'rnatish
@@ -106,7 +105,7 @@ Aks holda sekin internetda foydalanuvchi liveness'ni modellardan oldin tugatadi 
 | ≥ 0.52                  | `FAIL`     |
 
 `FaceVerifyResult`da yana quyidagilar bor:
-- `verySimilarFaceOrderIndex` / `verySimilarFaceDistance`: eng yaqin kadr (BAM keyingi tekshiruvga yoki arxivga aynan shu kadrni yuboradi);
+- `verySimilarFaceOrderIndex` / `verySimilarFaceDistance`: eng yaqin kadr (keyingi tekshiruvga yoki arxivga shu kadrni yuborish mumkin);
 - `veryStrangeFaceOrderIndex`: 0.55 dan uzoq kadrlarning eng yomoni;
 - `avgDistance` va `details.distances`: har bir kadr bo'yicha masofa.
 

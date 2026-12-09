@@ -3,7 +3,7 @@ import { NGX_FACE_ID_CONFIG, provideNgxFaceId } from '../config';
 import { FaceIdService } from './face-id.service';
 
 /**
- * Pins the decision rule BAM runs in production (10k+ checks a day).
+ * Pins the decision rule that runs in production.
  * A change here changes who passes Face ID: update these numbers only on purpose.
  */
 describe('FaceIdService.evaluate', () => {

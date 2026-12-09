@@ -11,7 +11,7 @@ import { Verdict } from '../shared/verdict';
 const STEPS = ['Rasm', 'Kamera', 'Natija'];
 
 /**
- * The full flow BAM runs: the photo on file against the frames the liveness
+ * The full production flow: the photo on file against the frames the liveness
  * check captured. Copy this page as the starting point in another app.
  */
 @Component({
@@ -179,7 +179,7 @@ export class NgxFaceId {
       .subscribe({
         next: (result) => {
           this.result.set(result);
-          // As in BAM: anything but PASS shows the "low similarity" step in the oval.
+          // As in production: anything but PASS shows the "low similarity" step in the oval.
           if (result.status !== 'PASS') {
             this.liveness.updateStepWithDelay('MY_ID_FAIL', 0);
           }

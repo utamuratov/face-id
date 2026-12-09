@@ -5,7 +5,7 @@
 - Kutubxona: [`projects/ngx-face-id/`](projects/ngx-face-id/), qo'llanma [README](projects/ngx-face-id/README.md)
 - Demo (boshqa tizimlar uchun misol): [`src/app/`](src/app/). Jonli versiya: https://utamuratov.github.io/face-id/
   (`main`ga har push'dan keyin [`.github/workflows/pages.yml`](.github/workflows/pages.yml) yangilaydi)
-  - `/liveness`: to'liq oqim, ya'ni bazadagi rasm, liveness, kadrlar va `verifyMultiple$`. BAM'da ishlayotgan oqim shu
+  - `/liveness`: to'liq oqim, ya'ni bazadagi rasm, liveness, kadrlar va `verifyMultiple$`. Production'dagi oqim shu
   - `/comparision`: ikki rasmni `verify$` bilan solishtirish
 
 Demo kutubxonani manba kodidan import qiladi (`tsconfig.json` → `paths`). Import yo'li xuddi paketdagidek: `@utamuratov/ngx-face-id`.

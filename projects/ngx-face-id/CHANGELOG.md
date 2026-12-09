@@ -1,12 +1,16 @@
 # Changelog
 
+## 2.0.2
+
+Docs and comments only: wording cleanup in the README and code comments. No behaviour changes.
+
 ## 2.0.1
 
 Docs only: the README links to the demo on GitHub Pages (https://utamuratov.github.io/face-id/). No code changes.
 
 ## 2.0.0
 
-The library now carries the code BAM (kelajak.uzedu.uz) runs in production, unchanged in behaviour.
+The library now carries the code that runs in production, unchanged in behaviour.
 
 ### Breaking
 

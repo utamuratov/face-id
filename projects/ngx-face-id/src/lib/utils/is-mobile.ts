@@ -1,5 +1,5 @@
 /**
- * Same check BAM used in production: user agent OR narrow screen.
+ * Same check as in production: user agent OR narrow screen.
  * The liveness thresholds (miss count, turn distance) depend on it, so it must not drift.
  */
 export function isMobile(): boolean {

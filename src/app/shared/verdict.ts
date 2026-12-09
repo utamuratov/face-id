@@ -16,7 +16,7 @@ const LOOK: Record<
   SHUBHALI: {
     icon: '!',
     title: 'Shubhali',
-    text: 'O‘xshashlik chegarada. BAM bunday holatda qo‘shimcha tekshiruvga yuboradi.',
+    text: 'O‘xshashlik chegarada. Bunday holatda qo‘shimcha tekshiruv tavsiya etiladi.',
     box: 'border-amber-200 bg-amber-50 text-amber-800',
     bar: 'bg-amber-500',
   },
