@@ -1,0 +1,24 @@
+# Changelog
+
+## 2.0.0
+
+The library now carries the code BAM (kelajak.uzedu.uz) runs in production, unchanged in behaviour.
+
+### Breaking
+
+- `FaceIdService.evaluate` decides on the closest frame: PASS under 0.45, SHUBHALI under 0.52, FAIL otherwise.
+  1.x required every frame under 0.55 and an average under 0.51.
+- Models load from `provideNgxFaceId({ modelsUrl })` (default `/models`) instead of a hard-coded `/models`.
+
+### Added
+
+- Model weights are kept in Cache Storage (`face-api-models-v1`) and not downloaded again on every visit.
+- `LivenessService` and its step types are exported: a host can show `MY_ID_FAIL` with
+  `updateStepWithDelay('MY_ID_FAIL', 0)`.
+- `FaceVerifyResult` reports the closest and the worst frame (`verySimilarFace*`, `veryStrangeFace*`, `avgDistance`).
+
+### Changed
+
+- Liveness: debounced step and oval-status changes, easier turn thresholds, 300 ms frame interval,
+  `isMobile` also treats a window narrower than 768 px as mobile.
+- Challenge hint text: "Kameraga qarang va yuzingizni chapga/o'ngga buring".
