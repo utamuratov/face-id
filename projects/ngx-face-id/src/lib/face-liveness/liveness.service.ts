@@ -1,3 +1,4 @@
+import { isMobile } from '../utils/is-mobile';
 import { computed, Injectable, signal } from '@angular/core';
 import * as faceapi from 'face-api.js';
 
@@ -46,8 +47,10 @@ export class LivenessService {
   private readonly CHALLENGE_TIMEOUT = 5000; // 5 soniya
 
   reset() {
-    this.faceInsideStatus.set('OUTSIDE_OVAL');
-    this.step.set('START');
+    this.updateFacInsideWithDelay('OUTSIDE_OVAL', 0);
+    this.updateStepWithDelay('START', 0);
+    // this.faceInsideStatus.set('OUTSIDE_OVAL');
+    // this.step.set('START');
     this.blinkCount = 0;
     this.prevBlinkAvg = 0;
     this.prevNoseX = undefined;
@@ -58,10 +61,6 @@ export class LivenessService {
     this.previousFrames = [];
     this.textureVariances = [];
     this.motionVariances = [];
-  }
-
-  changeStep(step: Step) {
-    this.step.set(step);
   }
 
   /**
@@ -77,7 +76,6 @@ export class LivenessService {
     const randomIndex = Math.floor(Math.random() * challenges.length);
     this.challengeDirection.set(challenges[randomIndex]);
     this.challengeStartTime = Date.now();
-    // console.log('🎯 Challenge:', challenges[randomIndex]);
   }
 
   /**
@@ -90,7 +88,6 @@ export class LivenessService {
 
     // Timeout
     if (Date.now() - this.challengeStartTime > this.CHALLENGE_TIMEOUT) {
-      // console.warn('⏰ Challenge timeout');
       return false;
     }
 
@@ -101,13 +98,11 @@ export class LivenessService {
     const centerX = (leftEye.x + rightEye.x) / 2;
     // const centerY = (leftEye.y + rightEye.y) / 2;
 
-    const threshold = isMobile() ? 15 : 20;
-
     switch (this.challengeDirection()) {
       case 'RIGHT':
-        return nose.x < centerX - threshold;
+        return nose.x < centerX - (isMobile() ? 10 : 15);
       case 'LEFT':
-        return nose.x > centerX + threshold;
+        return nose.x > centerX + (isMobile() ? 15 : 20);
       // case 'UP':
       //     return nose.y < centerY - threshold;
       // case 'DOWN':
@@ -143,11 +138,12 @@ export class LivenessService {
     );
 
     if (!inside) {
-      this.updateFacInsideWithDelay('OUTSIDE_OVAL');
-      if (this.step() !== 'START') {
+      if (this.prevStep !== 'START') {
+        // this.step.set('START');
         this.updateStepWithDelay('START');
         this.challengeDirection.set(null);
       }
+      this.updateFacInsideWithDelay('OUTSIDE_OVAL');
       return false;
     }
 
@@ -171,13 +167,13 @@ export class LivenessService {
       return false;
     }
 
-    this.faceInsideStatus.set('VALID');
+    this.updateFacInsideWithDelay('VALID');
     return true;
   }
 
   // ---------- BLINK, HEAD, MOUTH ----------
 
-  private dist(a: any, b: any) {
+  private dist(a: faceapi.Point, b: faceapi.Point) {
     return Math.hypot(a.x - b.x, a.y - b.y);
   }
 
@@ -208,7 +204,7 @@ export class LivenessService {
       this.prevNoseX = nose.x;
       return false;
     }
-    const moved = Math.abs(nose.x - this.prevNoseX) > 40;
+    const moved = Math.abs(nose.x - this.prevNoseX) > 30;
     this.prevNoseX = nose.x;
     return moved;
   }
@@ -239,7 +235,7 @@ export class LivenessService {
 
       if (this.missCount > this.MAX_ATTEMPTS_FACE_UNSTABLE) {
         this.updateFacInsideWithDelay('FACE_UNSTABLE');
-        if (this.step() !== 'START') {
+        if (this.prevStep !== 'START') {
           this.updateStepWithDelay('START');
           this.challengeDirection.set(null);
         }
@@ -268,7 +264,6 @@ export class LivenessService {
       return { done: false, capture: true, reset: true };
     } else if (this.step() === 'CHALLENGE') {
       if (this.checkChallengeResponse(lm)) {
-        // console.log('✅ Challenge passed');
         this.updateStepWithDelay('BLINK');
         this.challengeDirection.set(null);
         return { done: false, capture: true };
@@ -288,7 +283,8 @@ export class LivenessService {
         this.holdStart = Date.now();
       }
       if (Date.now() - this.holdStart >= 2000) {
-        this.step.set('DONE');
+        this.updateStepWithDelay('DONE', 0);
+        // this.step.set('DONE');
         return { done: true, capture: true };
       }
     }
@@ -296,19 +292,67 @@ export class LivenessService {
     return { done: false, capture: false };
   }
 
-  updateStepWithDelay(step: Step) {
+  private stepTimout?: ReturnType<typeof setTimeout>;
+  private prevStep?: Step;
+  updateStepWithDelay(step: Step, delay = 300) {
+    if (this.stepTimout) {
+      clearTimeout(this.stepTimout);
+
+      if (delay === 0) {
+        this.prevStep = step;
+        this.step.set(step);
+        return;
+      }
+
+      if (this.prevStep) {
+        this.step.set(this.prevStep);
+      }
+    }
+
+    if (this.prevStep === step) {
+      return;
+    }
+
+    this.prevStep = step;
+
     setTimeout(() => {
       this.step.set(step);
-    }, 200);
+    }, delay);
   }
 
-  updateFacInsideWithDelay(step: FaceInside) {
-    setTimeout(() => {
+  private faceInsideTimeout?: ReturnType<typeof setTimeout>;
+  private prevFaceInsideStep?: FaceInside;
+
+  private updateFacInsideWithDelay(step: FaceInside, delay?: number) {
+    // Oldingi timeout ni bekor qilamiz
+    if (this.faceInsideTimeout) {
+      clearTimeout(this.faceInsideTimeout);
+
+      if (delay === 0) {
+        this.prevFaceInsideStep = step;
+        this.faceInsideStatus.set(step);
+        return;
+      }
+
+      if (this.prevFaceInsideStep) {
+        this.faceInsideStatus.set(this.prevFaceInsideStep);
+      }
+    }
+
+    if (this.prevFaceInsideStep === step) {
+      return;
+    }
+
+    if (delay === undefined) delay = step === 'VALID' ? 200 : 500;
+
+    this.prevFaceInsideStep = step;
+
+    this.faceInsideTimeout = setTimeout(() => {
       this.faceInsideStatus.set(step);
-    }, 200);
+    }, delay);
   }
 }
 
-function isMobile() {
-  return /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-}
+export type LivenessStep = Step;
+export type LivenessFaceInside = FaceInside;
+export type LivenessChallengeDirection = ChallengeDirection;
