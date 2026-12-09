@@ -8,8 +8,8 @@
     "noPropertyAccessFromIndexSignature": true,
     "noImplicitReturns": true,
     "paths": {
-      "ngx-face-id": [
-        "./dist/ngx-face-id"
+      "@utamuratov/ngx-face-id": [
+        "./projects/ngx-face-id/src/public-api.ts"
       ]
     },
     "noFallthroughCasesInSwitch": true,

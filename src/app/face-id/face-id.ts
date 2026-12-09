@@ -6,14 +6,11 @@ import {
   signal,
   ViewChild,
 } from '@angular/core';
-import {
-  FaceIdService,
-  FaceVerifyResult,
-} from '../../../projects/ngx-face-id/src/lib/face-liveness/face-id.service';
-import { finalize } from 'rxjs';
+import { FaceIdService, FaceVerifyResult } from '@utamuratov/ngx-face-id';
+import { finalize, from, switchMap } from 'rxjs';
 
 @Component({
-  selector: 'bam-face-id',
+  selector: 'app-face-id',
   imports: [],
   template: `
     <div class="m-auto max-w-200 p-6">
@@ -66,14 +63,19 @@ import { finalize } from 'rxjs';
         <div class="border border-gray-200 rounded-xl p-4 mt-4">
           @if (faceRecognationLoading()) {
             Tekshirilmoqda...
-          } @else if (faceRecognation.distance) {
+          } @else {
+            <!-- The verdict comes from the library, so the demo cannot drift from it. -->
             <p class="text-xl font-semibold">
-              @if (faceRecognation.distance < 0.5) {
-                ✅ Bu o‘sha odam
-              } @else if (faceRecognation.distance < 0.65) {
-                ❗️ Shubhali
-              } @else {
-                ❌ Boshqa odam
+              @switch (faceRecognation.status) {
+                @case ('PASS') {
+                  ✅ Bu o‘sha odam
+                }
+                @case ('SHUBHALI') {
+                  ❗️ Shubhali
+                }
+                @default {
+                  ❌ Boshqa odam
+                }
               }
             </p>
             <p>Distance: {{ faceRecognation.distance }}</p>
@@ -84,7 +86,6 @@ import { finalize } from 'rxjs';
     </div>
   `,
   styleUrl: './face-id.css',
-  providers: [FaceIdService],
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class FaceId {
@@ -114,9 +115,12 @@ export class FaceId {
 
   handleCheckButtonClick() {
     this.faceRecognationLoading.set(true);
-    this.$faceId
-      .verify$(this.oldImg.nativeElement, this.newImg.nativeElement)
-      .pipe(finalize(() => this.faceRecognationLoading.set(false)))
+    // verify$ does not wait for the models itself: a click before they finish loading would fail.
+    from(this.$faceId.loadModels())
+      .pipe(
+        switchMap(() => this.$faceId.verify$(this.oldImg.nativeElement, this.newImg.nativeElement)),
+        finalize(() => this.faceRecognationLoading.set(false)),
+      )
       .subscribe((faceRecognationResult) => {
         this.faceRecognationResult.set(faceRecognationResult);
       });
