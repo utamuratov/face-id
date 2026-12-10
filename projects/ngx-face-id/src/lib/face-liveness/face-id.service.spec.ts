@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { NGX_FACE_ID_CONFIG, provideNgxFaceId } from '../config';
+import { NGX_FACE_ID_CONFIG, provideNgxFaceId } from '@utamuratov/ngx-face-id/config';
 import { FaceIdService } from './face-id.service';
 
 /**

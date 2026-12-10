@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.3
+
+- `provideNgxFaceId`, `NGX_FACE_ID_CONFIG`, `NgxFaceIdConfig` and `DEFAULT_NGX_FACE_ID_CONFIG` are also served from
+  a new entry point, `@utamuratov/ngx-face-id/config`, which does not import face-api.js. Import the provider from it
+  in the root app config: face-api.js and TensorFlow.js then stay in the lazy chunks that open the camera.
+  The main entry point still exports the same symbols, so existing imports keep working. No behaviour changes.
+
 ## 2.0.2
 
 Docs and comments only: wording cleanup in the README and code comments. No behaviour changes.

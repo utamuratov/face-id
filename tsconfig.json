@@ -10,6 +10,9 @@
     "paths": {
       "@utamuratov/ngx-face-id": [
         "./projects/ngx-face-id/src/public-api.ts"
+      ],
+      "@utamuratov/ngx-face-id/config": [
+        "./projects/ngx-face-id/config/src/public-api.ts"
       ]
     },
     "noFallthroughCasesInSwitch": true,

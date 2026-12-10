@@ -1,6 +1,6 @@
 import { ApplicationConfig, provideBrowserGlobalErrorListeners } from '@angular/core';
 import { provideRouter } from '@angular/router';
-import { provideNgxFaceId } from '@utamuratov/ngx-face-id';
+import { provideNgxFaceId } from '@utamuratov/ngx-face-id/config';
 
 import { routes } from './app.routes';
 
