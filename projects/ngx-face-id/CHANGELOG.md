@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.0.4
+
+Liveness fixes: the "turn left/right" challenge no longer gets stuck on screen, and steps change more steadily.
+
+- The challenge timed out after 5 seconds and was never renewed, so the prompt stayed and no turn was accepted.
+  Now a new direction is given on timeout, and the timer starts only once the face is in the oval and the
+  challenge is being checked.
+- Step and oval-status changes are debounced as intended: a value shows only after it holds for its delay
+  (300 ms for steps, 200/500 ms for the oval), and a one-frame jump does not flicker.
+- A step change cannot fire twice while it is pending, so the challenge direction no longer re-rolls.
+- Progress resets to the start only after 2 frames in a row outside the oval, not after one.
+- Counters from a previous attempt (blinks, head position) are cleared when a new attempt starts.
+- The turn threshold is relative to the distance between the eyes (0.11 right, 0.15 left) instead of
+  fixed pixels, so it behaves the same at any camera resolution.
+- Detection frames no longer overlap when one takes longer than 300 ms; frame errors are caught and logged.
+
 ## 2.0.3
 
 - `provideNgxFaceId`, `NGX_FACE_ID_CONFIG`, `NgxFaceIdConfig` and `DEFAULT_NGX_FACE_ID_CONFIG` are also served from

@@ -1,5 +1,5 @@
 import { isMobile } from '../utils/is-mobile';
-import { computed, Injectable, signal } from '@angular/core';
+import { computed, Injectable, signal, WritableSignal } from '@angular/core';
 import * as faceapi from 'face-api.js';
 
 type Step =
@@ -45,22 +45,46 @@ export class LivenessService {
 
   private readonly MAX_ATTEMPTS_FACE_UNSTABLE = isMobile() ? 6 : 3;
   private readonly CHALLENGE_TIMEOUT = 5000; // 5 soniya
+  // Bitta "yomon" kadr (detektor xatosi, bosh burilganda box siljishi) butun jarayonni
+  // boshidan boshlatib yubormasligi uchun: ketma-ket shuncha kadr oval tashqarisida bo'lsa reset.
+  private readonly MAX_OUTSIDE_FRAMES = 2;
+  // Burilish chegarasi: ko'zlar tashqi burchaklari orasidagi masofaga nisbatan.
+  // Piksel emas, nisbat: kamera ruxsati va yuz kattaligidan qat'i nazar bir xil ishlaydi.
+  private readonly TURN_RATIO_RIGHT = 0.11;
+  private readonly TURN_RATIO_LEFT = 0.15;
+
+  private outsideCount = 0;
+
+  // Har kadrda qayta yaratilmaydi
+  private readonly frameCanvas =
+    typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
+  private readonly detectorOptions = {
+    mobile: new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }),
+    desktop: new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 }),
+  };
 
   reset() {
     this.updateFacInsideWithDelay('OUTSIDE_OVAL', 0);
     this.updateStepWithDelay('START', 0);
-    // this.faceInsideStatus.set('OUTSIDE_OVAL');
-    // this.step.set('START');
+    this.resetAttempt();
+    this.missCount = 0;
+    this.outsideCount = 0;
+    this.challengeDirection.set(null);
+    this.previousFrames = [];
+    this.textureVariances = [];
+    this.motionVariances = [];
+  }
+
+  /**
+   * Yangi urinish boshlanganda oldingi urinishdan qolgan hisoblagichlarni tozalash
+   * (aks holda, masalan, eski blinkCount keyingi urinishda BLINK ni darhol o'tkazib yuboradi).
+   */
+  private resetAttempt() {
     this.blinkCount = 0;
     this.prevBlinkAvg = 0;
     this.prevNoseX = undefined;
     this.holdStart = undefined;
-    this.missCount = 0;
-    this.challengeDirection.set(null);
     this.challengeStartTime = undefined;
-    this.previousFrames = [];
-    this.textureVariances = [];
-    this.motionVariances = [];
   }
 
   /**
@@ -75,19 +99,29 @@ export class LivenessService {
     ];
     const randomIndex = Math.floor(Math.random() * challenges.length);
     this.challengeDirection.set(challenges[randomIndex]);
-    this.challengeStartTime = Date.now();
+    // Taymer shu yerda emas, challenge birinchi marta haqiqatan tekshirilganda
+    // (yuz oval ichida, VALID, matn ekranda) boshlanadi: checkChallengeResponse ga qarang.
+    this.challengeStartTime = undefined;
   }
 
   /**
    * Challenge javobini tekshirish
    */
   private checkChallengeResponse(lm: faceapi.FaceLandmarks68): boolean {
-    if (!this.challengeDirection() || !this.challengeStartTime) {
-      return false;
+    // Har qanday sabab bilan yo'nalish yo'qolgan bo'lsa, CHALLENGE da qotib qolmaslik uchun
+    if (!this.challengeDirection()) {
+      this.generateChallenge();
     }
 
-    // Timeout
-    if (Date.now() - this.challengeStartTime > this.CHALLENGE_TIMEOUT) {
+    const now = Date.now();
+    if (!this.challengeStartTime) {
+      this.challengeStartTime = now;
+    }
+
+    // Timeout: o'sha challenge ga abadiy qotib qolmasdan, yangi yo'nalish beramiz
+    if (now - this.challengeStartTime > this.CHALLENGE_TIMEOUT) {
+      this.generateChallenge();
+      this.challengeStartTime = now;
       return false;
     }
 
@@ -96,13 +130,15 @@ export class LivenessService {
     const rightEye = lm.getRightEye()[3];
 
     const centerX = (leftEye.x + rightEye.x) / 2;
+    const eyeDist = Math.abs(rightEye.x - leftEye.x);
+    if (eyeDist < 1) return false;
     // const centerY = (leftEye.y + rightEye.y) / 2;
 
     switch (this.challengeDirection()) {
       case 'RIGHT':
-        return nose.x < centerX - (isMobile() ? 10 : 15);
+        return nose.x < centerX - eyeDist * this.TURN_RATIO_RIGHT;
       case 'LEFT':
-        return nose.x > centerX + (isMobile() ? 15 : 20);
+        return nose.x > centerX + eyeDist * this.TURN_RATIO_LEFT;
       // case 'UP':
       //     return nose.y < centerY - threshold;
       // case 'DOWN':
@@ -138,7 +174,8 @@ export class LivenessService {
     );
 
     if (!inside) {
-      if (this.prevStep !== 'START') {
+      this.outsideCount++;
+      if (this.outsideCount >= this.MAX_OUTSIDE_FRAMES && this.targetStep !== 'START') {
         // this.step.set('START');
         this.updateStepWithDelay('START');
         this.challengeDirection.set(null);
@@ -146,6 +183,7 @@ export class LivenessService {
       this.updateFacInsideWithDelay('OUTSIDE_OVAL');
       return false;
     }
+    this.outsideCount = 0;
 
     const faceArea = box.width * box.height;
     const ovalArea = Math.PI * rx * ry;
@@ -214,18 +252,18 @@ export class LivenessService {
   async process(
     video: HTMLVideoElement,
   ): Promise<{ done: boolean; capture: boolean; reset?: boolean }> {
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
+    const canvas = this.frameCanvas;
+    // Kamera hali kadr bermayotgan bo'lsa (0x0) detektor xato beradi
+    if (!canvas || !video.videoWidth || !video.videoHeight) {
+      return { done: false, capture: false };
+    }
+    if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
+    if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
 
     const ctx = canvas.getContext('2d')!;
     ctx.drawImage(video, 0, 0);
 
-    const tinyOptions = new faceapi.TinyFaceDetectorOptions(
-      isMobile()
-        ? { inputSize: 224, scoreThreshold: 0.4 }
-        : { inputSize: 416, scoreThreshold: 0.4 },
-    );
+    const tinyOptions = isMobile() ? this.detectorOptions.mobile : this.detectorOptions.desktop;
 
     const result = await faceapi.detectSingleFace(canvas, tinyOptions).withFaceLandmarks();
 
@@ -235,7 +273,7 @@ export class LivenessService {
 
       if (this.missCount > this.MAX_ATTEMPTS_FACE_UNSTABLE) {
         this.updateFacInsideWithDelay('FACE_UNSTABLE');
-        if (this.prevStep !== 'START') {
+        if (this.targetStep !== 'START') {
           this.updateStepWithDelay('START');
           this.challengeDirection.set(null);
         }
@@ -255,10 +293,18 @@ export class LivenessService {
       return { done: false, capture: false };
     }
 
+    // Qadam almashishi hali ekranga chiqmagan bo'lsa (kechikish davri), yangi
+    // qadam ko'rinmaguncha kutamiz: bir o'tishning ikki marta bajarilishi
+    // (masalan, challenge yo'nalishining qayta tanlanib "sakrashi") shundan bo'lardi.
+    if (this.stepTimeout) {
+      return { done: false, capture: false };
+    }
+
     const lm = result.landmarks;
 
     // ✅ Step bo'yicha jarayon
     if (this.step() === 'START') {
+      this.resetAttempt();
       this.updateStepWithDelay('CHALLENGE');
       this.generateChallenge();
       return { done: false, capture: true, reset: true };
@@ -292,63 +338,77 @@ export class LivenessService {
     return { done: false, capture: false };
   }
 
-  private stepTimout?: ReturnType<typeof setTimeout>;
-  private prevStep?: Step;
+  // ---------- KECHIKTIRILGAN (DEBOUNCE) HOLAT ALMASHISHI ----------
+  // targetStep: mantiqan tanlangan qadam; step(): ekranda ko'rinayotgani.
+  // Ular faqat kechikish davrida farq qiladi.
+  private stepTimeout?: ReturnType<typeof setTimeout>;
+  private targetStep: Step = 'START';
+
   updateStepWithDelay(step: Step, delay = 300) {
-    if (this.stepTimout) {
-      clearTimeout(this.stepTimout);
-
-      if (delay === 0) {
-        this.prevStep = step;
-        this.step.set(step);
-        return;
-      }
-
-      if (this.prevStep) {
-        this.step.set(this.prevStep);
-      }
-    }
-
-    if (this.prevStep === step) {
-      return;
-    }
-
-    this.prevStep = step;
-
-    setTimeout(() => {
-      this.step.set(step);
-    }, delay);
+    const t = this.debounce(
+      this.step,
+      this.stepTimeout,
+      this.targetStep,
+      step,
+      delay,
+      () => (this.stepTimeout = undefined),
+    );
+    this.targetStep = step;
+    this.stepTimeout = t;
   }
 
   private faceInsideTimeout?: ReturnType<typeof setTimeout>;
-  private prevFaceInsideStep?: FaceInside;
+  private targetFaceInside: FaceInside = 'OUTSIDE_OVAL';
 
-  private updateFacInsideWithDelay(step: FaceInside, delay?: number) {
-    // Oldingi timeout ni bekor qilamiz
-    if (this.faceInsideTimeout) {
-      clearTimeout(this.faceInsideTimeout);
+  private updateFacInsideWithDelay(status: FaceInside, delay?: number) {
+    if (delay === undefined) delay = status === 'VALID' ? 200 : 500;
+    const t = this.debounce(
+      this.faceInsideStatus,
+      this.faceInsideTimeout,
+      this.targetFaceInside,
+      status,
+      delay,
+      () => (this.faceInsideTimeout = undefined),
+    );
+    this.targetFaceInside = status;
+    this.faceInsideTimeout = t;
+  }
 
-      if (delay === 0) {
-        this.prevFaceInsideStep = step;
-        this.faceInsideStatus.set(step);
-        return;
-      }
-
-      if (this.prevFaceInsideStep) {
-        this.faceInsideStatus.set(this.prevFaceInsideStep);
-      }
+  /**
+   * Haqiqiy debounce: yangi qiymat faqat `delay` davomida o'zgarmay tursa ekranga chiqadi.
+   * - delay = 0: darhol o'rnatiladi, kutilayotgan o'zgarish bekor qilinadi.
+   * - Kutilayotgan qiymat yana so'ralsa: taymer qayta boshlanmaydi.
+   * - Ekrandagi qiymatga qaytilsa (bir kadrlik "sakrash"): kutilayotgan o'zgarish bekor qilinadi,
+   *   ya'ni ekranda hech narsa miltillamaydi.
+   * Qaytaradi: yangi kutilayotgan taymer (yoki undefined).
+   */
+  private debounce<T>(
+    shown: WritableSignal<T>,
+    pending: ReturnType<typeof setTimeout> | undefined,
+    target: T,
+    next: T,
+    delay: number,
+    onFire: () => void,
+  ): ReturnType<typeof setTimeout> | undefined {
+    if (delay === 0) {
+      clearTimeout(pending);
+      shown.set(next);
+      return undefined;
     }
 
-    if (this.prevFaceInsideStep === step) {
-      return;
+    if (pending && target === next) {
+      return pending;
     }
 
-    if (delay === undefined) delay = step === 'VALID' ? 200 : 500;
+    clearTimeout(pending);
 
-    this.prevFaceInsideStep = step;
+    if (shown() === next) {
+      return undefined;
+    }
 
-    this.faceInsideTimeout = setTimeout(() => {
-      this.faceInsideStatus.set(step);
+    return setTimeout(() => {
+      onFire();
+      shown.set(next);
     }, delay);
   }
 }
