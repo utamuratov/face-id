@@ -157,23 +157,38 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
     this.liveness.reset();
     await this.openCamera();
 
+    this.busy = false;
     this.intervalId = setInterval(async () => {
-      const done = await this.liveness.process(this.videoRef.nativeElement);
+      // Detektsiya 300 ms dan uzoq cho'zilsa (ayniqsa telefonda), oldingi kadr tugamasdan
+      // yangisi boshlanmaydi: parallel chaqiruvlar holatni aralashtirib, qadamlarni beqaror qilardi.
+      if (this.busy) return;
+      this.busy = true;
+      try {
+        const done = await this.liveness.process(this.videoRef.nativeElement);
+        if (!this.intervalId) return; // komponent yopilgan
 
-      if (done.capture) {
-        const blob = await this.capture();
-        if (done.reset) {
-          this.attemptsImages = [];
-        }
-        this.attemptsImages.push(blob);
+        if (done.capture) {
+          const blob = await this.capture();
+          if (done.reset) {
+            this.attemptsImages = [];
+          }
+          this.attemptsImages.push(blob);
 
-        if (done.done) {
-          clearInterval(this.intervalId);
-          this.sendToBackend(blob);
+          if (done.done) {
+            clearInterval(this.intervalId);
+            this.intervalId = undefined;
+            this.sendToBackend(blob);
+          }
         }
+      } catch (err) {
+        console.error('Liveness frame failed:', err);
+      } finally {
+        this.busy = false;
       }
     }, 300);
   }
+
+  private busy = false;
 
   async openCamera() {
     try {
