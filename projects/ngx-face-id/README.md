@@ -34,12 +34,16 @@ Ular brauzerning Cache Storage'ida (`face-api-models-v1`) saqlanadi, shuning uch
 
 ```ts
 // app.config.ts
+import { provideNgxFaceId } from '@utamuratov/ngx-face-id/config';
+
 providers: [
   provideNgxFaceId({ modelsUrl: 'models' }), // standart qiymat: '/models'
 ];
 ```
 
 `modelsUrl` oxirida `/` bo'lmaydi. Ilova `--base-href` bilan ishlasa (masalan `/admin/`), yo'lni nisbiy (`'models'`) yoki to'liq (`'/admin/models'`) bering.
+
+`provideNgxFaceId`ni `@utamuratov/ngx-face-id/config`dan import qiling. Bu entry point face-api.js'ni import qilmaydi: asosiy `@utamuratov/ngx-face-id`dan import qilinsa, face-api.js va TensorFlow.js (~670 KB) ilovaning boshlang'ich bundle'iga tushadi va kamera ochilmaydigan sahifalarda ham yuklanadi.
 
 Build `tfjs-core` uchun `node-fetch is not ESM` ogohlantirishini chiqaradi. Bu xavfsiz: `allowedCommonJsDependencies: ["node-fetch"]` bilan o'chiriladi.
 
