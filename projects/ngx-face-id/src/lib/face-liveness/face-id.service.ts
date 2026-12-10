@@ -1,5 +1,5 @@
 import { inject, Injectable, signal } from '@angular/core';
-import { NGX_FACE_ID_CONFIG } from '../config';
+import { NGX_FACE_ID_CONFIG } from '@utamuratov/ngx-face-id/config';
 import * as faceapi from 'face-api.js';
 import { defer, Observable } from 'rxjs';
 
