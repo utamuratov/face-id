@@ -94,9 +94,9 @@ export const opposite = (d: TurnDirection): TurnDirection => (d === 'LEFT' ? 'RI
 
 /**
  * Har urinish uchun tasodifiy burilishlar: `count` ta, har birining yo'nalishi tasodifiy
- * (3 ta bo'lsa 8 xil variant). Oldindan yozilgan video ketma-ketlikni topishi qiyin,
+ * (2 ta bo'lsa 4, 3 ta bo'lsa 8 xil variant). Oldindan yozilgan video ketma-ketlikni topishi qiyin,
  * odam uchun esa har biri oddiy burilish.
  */
-export function buildPlan(count = 3, random: () => number = Math.random): TurnDirection[] {
+export function buildPlan(count = 2, random: () => number = Math.random): TurnDirection[] {
   return Array.from({ length: count }, () => (random() < 0.5 ? 'LEFT' : 'RIGHT'));
 }

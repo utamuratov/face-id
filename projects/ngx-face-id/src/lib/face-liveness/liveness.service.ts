@@ -77,8 +77,10 @@ export class LivenessService {
   // Piksel emas, nisbat: kamera ruxsati va yuz kattaligidan qat'i nazar bir xil ishlaydi.
   private readonly TURN_RATIO_RIGHT = 0.11;
   private readonly TURN_RATIO_LEFT = 0.15;
-  // Har urinishda shuncha burilish, yo'nalishlari tasodifiy (3 ta: 8 xil variant).
-  private readonly TURNS_PER_ATTEMPT = 3;
+  // Har urinishda shuncha burilish, yo'nalishlari tasodifiy (2 ta: 4 xil variant).
+  // Rasmni 1 ta burilish ham to'xtatadi; ko'proq burilish videoga qarshi oz foyda beradi,
+  // odamdan esa har biri 1-2 soniya oladi.
+  private readonly TURNS_PER_ATTEMPT = 2;
   // Bir urinishda shuncha marta teskari tomonga burilsa, urinish yangi topshiriqlar bilan
   // qaytadan boshlanadi. Odam bir-ikki marta adashishi mumkin; chap-o'ngga aylanib turgan
   // video esa har safar adashadi.
@@ -368,8 +370,13 @@ export class LivenessService {
         return { done: false, capture: false };
       }
       if (this.checkTurn(lm)) {
+        // Kadrlar: boshlanishda (to'g'ri), birinchi burilishda va oxirida (to'g'ri) jami 3 ta.
+        // Verify eng o'xshash kadrni oladi, burilgan yuz deyarli tanlanmaydi va har kadr
+        // telefonda verify vaqtini oshiradi. Bitta burilgan kadr backend'da shubhali holatni
+        // ko'rib chiqish uchun dalil sifatida qoladi.
+        const capture = this.planIndex === 0;
         this.advance();
-        return { done: false, capture: true };
+        return { done: false, capture };
       }
       return { done: false, capture: false };
     }

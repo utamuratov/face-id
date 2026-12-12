@@ -110,11 +110,21 @@ describe('TurnTracker', () => {
 });
 
 describe('buildPlan', () => {
-  it('asks for three turns by default', () => {
+  it('asks for two turns by default', () => {
     const random = seeded(1);
     for (let i = 0; i < 100; i++) {
-      expect(buildPlan(undefined, random).length).toBe(3);
+      expect(buildPlan(undefined, random).length).toBe(2);
     }
+  });
+
+  it('produces all 4 variants of two turns', () => {
+    const random = seeded(4);
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      seen.add(buildPlan(2, random).join(','));
+    }
+
+    expect(seen.size).toBe(4);
   });
 
   it('produces all 8 variants of three turns', () => {

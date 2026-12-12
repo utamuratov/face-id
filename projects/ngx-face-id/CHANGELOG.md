@@ -5,7 +5,8 @@
 Liveness is harder to pass with a photo or a replayed video, and no step needs anything but turning the head,
 so everyone can pass it, including people who cannot blink on request.
 
-- **Three turns in random directions** (8 variants per attempt) instead of "turn → blink → move head".
+- **Two turns in random directions** (4 variants per attempt) instead of "turn → blink → move head".
+  One turn already stops a photo; more turns add little against a video and cost the person 1–2 s each.
   The blink step was dropped: it was fake in 2.0.x (any landmark jitter counted, so a still photo passed it),
   and a real blink check was unreliable with face-api.js landmarks and not possible for everyone.
 - A flat photo cannot pass a turn: rotating or tilting it does not move the nose relative to the eyes.
@@ -17,6 +18,10 @@ so everyone can pass it, including people who cannot blink on request.
   right keeps making them.
 - If a turn is not done in 5 seconds, the other direction is offered (it was a random one), since turning one way
   can be harder for some people or camera positions.
+- **3 frames instead of 5** go to `capturedImages`: at the start (straight), at the first turn and at the end
+  (straight). Verify picks the closest frame, so turned faces were almost never used but each one slowed verify on
+  phones. The turned frame stays as evidence for reviewing doubtful results. Check any host code that expects
+  5 frames or indexes them.
 - HOLD checks that the person looks straight and stays still. If they turn or move, only the 2-second timer
   restarts, not the attempt.
 - New `LivenessService.currentMetrics` signal (`LivenessMetrics`): per-frame turn offset, thresholds, plan,

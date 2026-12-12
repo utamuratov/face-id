@@ -2,7 +2,7 @@
 
 Brauzerda yuz bo'yicha tekshiruv (Angular, [face-api.js](https://github.com/justadudewhohacks/face-api.js)):
 
-1. **Liveness:** kamera ochiladi, odam yuzini ovalga joylaydi va boshini 3 marta ko'rsatilgan tomonga buradi (yo'nalishlar har urinishda tasodifiy, har burilishdan keyin kameraga to'g'ri qaraydi). Keyin 2 soniya to'g'ri qarab, qimirlamay turadi. Shu jarayonda 5 ta kadr olinadi.
+1. **Liveness:** kamera ochiladi, odam yuzini ovalga joylaydi va boshini 2 marta ko'rsatilgan tomonga buradi (yo'nalishlar har urinishda tasodifiy, burilishlar orasida kameraga to'g'ri qaraydi). Keyin 2 soniya to'g'ri qarab, qimirlamay turadi. Shu jarayonda 3 ta kadr olinadi: boshlanishda (to'g'ri), birinchi burilishda va oxirida (to'g'ri).
 2. **Verify:** olingan kadrlar bazadagi rasm bilan solishtiriladi va `PASS`, `SHUBHALI` yoki `FAIL` natija qaytadi.
 
 Misol: [DEMO](https://utamuratov.github.io/face-id/), manba kodi repo'dagi `src/app/` papkasida.
