@@ -17,6 +17,11 @@ export interface FaceVerifyResult {
   details?: {
     distances: number[];
     similarities: number[];
+    /**
+     * verifyMultiple$ da: har bir masofa qaysi kadrga tegishli (kadrlar tartibida, 0 dan).
+     * Yuz topilmagan kadr o'tkazib yuboriladi, shuning uchun bu ro'yxat kadrlardan qisqa bo'lishi mumkin.
+     */
+    frameIndexes?: number[];
   };
 }
 
@@ -229,6 +234,28 @@ export class FaceIdService {
     };
   }
 
+  /**
+   * {@link evaluate} kadrlar bo'yicha: `null` (yuz topilmagan kadr) o'tkazib yuboriladi.
+   * verySimilarFaceOrderIndex, veryStrangeFaceOrderIndex va details.frameIndexes kadrlarning
+   * asl tartibidagi indekslar. Hech bir kadrda yuz bo'lmasa: Error('Yuz topilmadi').
+   */
+  evaluateFrames(frameDistances: (number | null)[]): FaceVerifyResult {
+    const frameIndexes = frameDistances.flatMap((d, i) => (d === null ? [] : [i]));
+    if (!frameIndexes.length) {
+      throw new Error('Yuz topilmadi');
+    }
+
+    const result = this.evaluate(frameIndexes.map((i) => frameDistances[i]!));
+    const toFrame = (k?: number) => (k === undefined ? undefined : frameIndexes[k]);
+
+    return {
+      ...result,
+      verySimilarFaceOrderIndex: toFrame(result.verySimilarFaceOrderIndex),
+      veryStrangeFaceOrderIndex: toFrame(result.veryStrangeFaceOrderIndex),
+      details: { ...result.details!, frameIndexes },
+    };
+  }
+
   verifyMultiple$(
     referenceImg: HTMLImageElement,
     liveImgs: HTMLImageElement[],
@@ -236,14 +263,15 @@ export class FaceIdService {
     return defer(async () => {
       const referenceDesc = await this.getDescriptor(referenceImg);
 
-      const liveDescs = [];
+      // Bitta kadrda yuz topilmasa (masalan, burilgan yuz yoki xira kadr), butun tekshiruv
+      // xato bilan tugamasligi kerak: qolgan kadrlar bo'yicha qaror qabul qilinadi.
+      const frameDistances: (number | null)[] = [];
       for (const img of liveImgs) {
-        liveDescs.push(await this.getDescriptor(img));
+        const desc = await this.getDescriptor(img).catch(() => null);
+        frameDistances.push(desc ? faceapi.euclideanDistance(referenceDesc, desc) : null);
       }
 
-      const distances = await this.compareMultiple(referenceDesc, liveDescs);
-
-      return this.evaluate(distances);
+      return this.evaluateFrames(frameDistances);
     });
   }
 }

@@ -22,6 +22,11 @@ so everyone can pass it, including people who cannot blink on request.
   (straight). Verify picks the closest frame, so turned faces were almost never used but each one slowed verify on
   phones. The turned frame stays as evidence for reviewing doubtful results. Check any host code that expects
   5 frames or indexes them.
+- **`verifyMultiple$` skips a frame with no face** (for example the turned one) instead of failing the whole check
+  with "Yuz topilmadi"; it fails only when no frame has a face. Indexes in the result stay in frame order, and the
+  new `details.frameIndexes` says which frame each distance belongs to. New `evaluateFrames` does this for given
+  distances. The decision rule is unchanged: the closest frame decides, so a far turned frame never fails a person.
+  `similarity` is still from the average distance, so the turned frame lowers that number but not `status`.
 - HOLD checks that the person looks straight and stays still. If they turn or move, only the 2-second timer
   restarts, not the attempt.
 - New `LivenessService.currentMetrics` signal (`LivenessMetrics`): per-frame turn offset, thresholds, plan,

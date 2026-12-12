@@ -77,7 +77,7 @@ const LOOK: Record<
           <ul class="space-y-1.5">
             @for (f of frames(); track $index) {
               <li class="flex items-center gap-2 text-xs">
-                <span class="w-14 shrink-0">Kadr {{ $index + 1 }}</span>
+                <span class="w-14 shrink-0">Kadr {{ f.frame + 1 }}</span>
                 <span class="h-2 flex-1 overflow-hidden rounded-full bg-white">
                   <span
                     class="block h-full rounded-full"
@@ -109,10 +109,13 @@ export class Verdict {
     const r = this.result();
     const distances = r.details?.distances ?? [];
     // Distances rarely go past 1; clamp so one odd frame does not squash the rest.
+    // frameIndexes: frames with no face are skipped, so label each bar with its own frame.
+    const frameOf = (i: number) => r.details?.frameIndexes?.[i] ?? i;
     return distances.map((distance, i) => ({
       distance,
+      frame: frameOf(i),
       width: Math.max(4, Math.min(distance, 1) * 100),
-      best: i === r.verySimilarFaceOrderIndex,
+      best: frameOf(i) === r.verySimilarFaceOrderIndex,
     }));
   });
 }
