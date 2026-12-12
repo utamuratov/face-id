@@ -119,7 +119,8 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
 
   getChallengeText(): string {
     const direction = this.currentChallenge();
-    if (!direction) return '';
+    // Yo'nalish yo'q: odam oldingi burilishdan to'g'ri holatga qaytishi kutilmoqda
+    if (!direction) return "🙂 Kameraga to'g'ri qarang";
 
     switch (direction) {
       case 'LEFT':

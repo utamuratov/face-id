@@ -85,3 +85,43 @@ describe('NGX_FACE_ID_CONFIG', () => {
     expect(TestBed.inject(NGX_FACE_ID_CONFIG).modelsUrl).toBe('/admin/models');
   });
 });
+
+/**
+ * Liveness frames: straight, turned, straight. A turned face is far from the photo on file,
+ * and the detector may miss it entirely; neither may fail a real person.
+ */
+describe('FaceIdService.evaluateFrames', () => {
+  let service: FaceIdService;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({});
+    service = TestBed.inject(FaceIdService);
+  });
+
+  it('passes when only the turned frame is far', () => {
+    const result = service.evaluateFrames([0.4, 0.7, 0.42]);
+
+    expect(result.status).toBe('PASS');
+    expect(result.verySimilarFaceOrderIndex).toBe(0);
+    expect(result.veryStrangeFaceOrderIndex).toBe(1);
+  });
+
+  it('skips a frame with no face instead of failing, keeping frame indexes', () => {
+    const result = service.evaluateFrames([0.48, null, 0.41]);
+
+    expect(result.status).toBe('PASS');
+    expect(result.verySimilarFaceOrderIndex).toBe(2);
+    expect(result.details?.distances).toEqual([0.48, 0.41]);
+    expect(result.details?.frameIndexes).toEqual([0, 2]);
+  });
+
+  it('decides exactly as evaluate when every frame has a face', () => {
+    const distances = [0.5, 0.6, 0.47];
+
+    expect(service.evaluateFrames(distances).status).toBe(service.evaluate(distances).status);
+  });
+
+  it('fails with "Yuz topilmadi" only when no frame has a face', () => {
+    expect(() => service.evaluateFrames([null, null, null])).toThrowError('Yuz topilmadi');
+  });
+});

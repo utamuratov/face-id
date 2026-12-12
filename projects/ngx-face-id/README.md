@@ -2,7 +2,7 @@
 
 Brauzerda yuz bo'yicha tekshiruv (Angular, [face-api.js](https://github.com/justadudewhohacks/face-api.js)):
 
-1. **Liveness:** kamera ochiladi, odam yuzini ovalga joylaydi, tasodifiy tomonga boshini buradi, ko'zini yumib ochadi, 2 soniya qimirlamay turadi. Shu jarayonda bir nechta kadr olinadi.
+1. **Liveness:** kamera ochiladi, odam yuzini ovalga joylaydi va boshini 2 marta ko'rsatilgan tomonga buradi (yo'nalishlar har urinishda tasodifiy, burilishlar orasida kameraga to'g'ri qaraydi). Keyin 2 soniya to'g'ri qarab, qimirlamay turadi. Shu jarayonda 3 ta kadr olinadi: boshlanishda (to'g'ri), birinchi burilishda va oxirida (to'g'ri).
 2. **Verify:** olingan kadrlar bazadagi rasm bilan solishtiriladi va `PASS`, `SHUBHALI` yoki `FAIL` natija qaytadi.
 
 Misol: [DEMO](https://utamuratov.github.io/face-id/), manba kodi repo'dagi `src/app/` papkasida.
@@ -120,6 +120,9 @@ Chegaralar unit testlar bilan qotirilgan. Ularni o'zgartirish tekshiruvdan kim o
 ## Xavfsizlik
 
 Tekshiruv to'liq brauzerda bajariladi, shuning uchun foydalanuvchi natijani (`PASS`) brauzerda soxtalashtirishi mumkin.
+Liveness qimirlamay turgan rasmni va oddiy qayta qo'yilgan videoni to'xtatadi: tekis rasmni burish burunni ko'zlarga nisbatan siljitmaydi, burilishlar har urinishda tasodifiy, teskari tomonga burilish xato sanaladi.
+Lekin u virtual kamera yoki maxsus tayyorlangan videoga qarshi kafolat emas.
+
 Agar natija muhim qarorga ta'sir qilsa, tanlangan kadrni (`verySimilarFaceOrderIndex`) backend'ga saqlang. Shunda shubhali holatni keyin ko'rib chiqish mumkin bo'ladi.
 
 ## Versiyalar

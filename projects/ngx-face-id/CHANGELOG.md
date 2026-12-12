@@ -1,5 +1,43 @@
 # Changelog
 
+## 2.1.0
+
+Liveness is harder to pass with a photo or a replayed video, and no step needs anything but turning the head,
+so everyone can pass it, including people who cannot blink on request.
+
+- **Two turns in random directions** (4 variants per attempt) instead of "turn → blink → move head".
+  One turn already stops a photo; more turns add little against a video and cost the person 1–2 s each.
+  The blink step was dropped: it was fake in 2.0.x (any landmark jitter counted, so a still photo passed it),
+  and a real blink check was unreliable with face-api.js landmarks and not possible for everyone.
+- A flat photo cannot pass a turn: rotating or tilting it does not move the nose relative to the eyes.
+- A turn counts only if it starts after the face was seen looking straight. After a turn, the oval shows
+  "🙂 Kameraga to'g'ri qarang" until the person looks straight again, then the next arrow. So two turns the same
+  way in a row are still visibly two steps, and a head still turned from the last step does not pass the next.
+- Turning clearly the wrong way (2 frames in a row) counts as a mistake and asks to look straight again; a
+  one-frame slip does not. After 3 mistakes the attempt restarts with a new sequence. A video swinging left and
+  right keeps making them.
+- If a turn is not done in 5 seconds, the other direction is offered (it was a random one), since turning one way
+  can be harder for some people or camera positions.
+- **3 frames instead of 5** go to `capturedImages`: at the start (straight), at the first turn and at the end
+  (straight). Verify picks the closest frame, so turned faces were almost never used but each one slowed verify on
+  phones. The turned frame stays as evidence for reviewing doubtful results. Check any host code that expects
+  5 frames or indexes them.
+- **`verifyMultiple$` skips a frame with no face** (for example the turned one) instead of failing the whole check
+  with "Yuz topilmadi"; it fails only when no frame has a face. Indexes in the result stay in frame order, and the
+  new `details.frameIndexes` says which frame each distance belongs to. New `evaluateFrames` does this for given
+  distances. The decision rule is unchanged: the closest frame decides, so a far turned frame never fails a person.
+  `similarity` is still from the average distance, so the turned frame lowers that number but not `status`.
+- HOLD checks that the person looks straight and stays still. If they turn or move, only the 2-second timer
+  restarts, not the attempt.
+- New `LivenessService.currentMetrics` signal (`LivenessMetrics`): per-frame turn offset, thresholds, plan,
+  wrong turns and detection time, for tuning on real devices. The demo shows it under the camera with
+  `?debug=1`. For observation only: its shape may change in a minor version.
+- `BLINK` and `HEAD` steps are no longer used; they stay in `LivenessStep` (deprecated) so existing code still
+  compiles. Removed unused anti-spoofing fields.
+
+Still client-side only: a virtual camera, edited JavaScript or a video made for this sequence can bypass it.
+See README "Xavfsizlik".
+
 ## 2.0.4
 
 Liveness fixes: the "turn left/right" challenge no longer gets stuck on screen, and steps change more steadily.
