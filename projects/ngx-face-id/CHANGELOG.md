@@ -2,9 +2,10 @@
 
 ## 3.0.0
 
-face-api.js is replaced by [Human](https://github.com/vladmandic/human). `verifyMultiple$` keeps its thresholds and
-lets fewer real people fail, `verify$` now uses the same ones, liveness keeps its steps, and two new anti-spoof signals are recorded
-without rejecting anyone yet.
+face-api.js is replaced by [Human](https://github.com/vladmandic/human). Verify keeps the 2.x false-match rate
+and rejects far fewer real people (on LFW at `PASS`: 55% → 35%), `verify$` is now as strict as
+`verifyMultiple$`, liveness keeps its steps, and two new anti-spoof signals are recorded without rejecting
+anyone yet.
 
 ### Breaking
 
@@ -20,27 +21,41 @@ without rejecting anyone yet.
 - The public API of `FaceIdService`, `LivenessService` and `NgxFaceLiveness` is unchanged otherwise;
   `getDescriptor` now also accepts a canvas.
 - `allowedCommonJsDependencies: ["node-fetch"]` is no longer needed.
-- **`verify$` is as strict as `verifyMultiple$`:** `PASS` < 0.45 (was 0.5), `SHUBHALI` < 0.52 (was 0.6).
-  Only `PASS` grants access, and a single pair of photos should not be looser than the best of three liveness
-  frames. On LFW a different person now passes 0.0029% of the time instead of 0.020%; a real person is
-  rejected 51% of the time instead of 34% (LFW photos span years and angles, so real use rejects far fewer).
-  `FaceIdService.statusFor(distance)` applies the rule for both.
+- **New distance scale and thresholds.** Descriptors come from a dlib-style aligned face and have length 1,
+  so distances are smaller than in 2.x: `PASS` < 0.325 (was 0.45), `SHUBHALI` < 0.37 (was 0.52), "strange
+  frame" ≥ 0.39 (was 0.55). Each was picked at the 2.x false-match rate (see below). Code that compares `distance` with its own numbers must switch to `FACE_VERIFY_THRESHOLDS`;
+  descriptors stored from 2.x `getDescriptor` must be recomputed.
+- **`similarity` follows the decision.** It was `(1 − distance / 0.6) × 100`, so a person who passed often
+  saw 20–30%. Now it is piecewise linear between the thresholds (≤ 0.2 → 100%, 0.325 → 80%, 0.37 → 60%,
+  ≥ 0.5 → 0%) and always matches the status: `PASS` ≥ 80%, `SHUBHALI` 60–79%, `FAIL` < 60%
+  (`FACE_SIMILARITY_BANDS`). A typical same-person pair on LFW shows ~83%. In `verifyMultiple$` it comes from
+  the deciding (closest) frame instead of the average distance, which could show a low percentage next to
+  `PASS`. Display only: the decision is still made on the distance.
+- **`verify$` is as strict as `verifyMultiple$`** (2.x: `PASS` < 0.5, `SHUBHALI` < 0.6). Only `PASS` grants
+  access, and a single pair of photos should not be looser than the best of three liveness frames. On LFW a
+  different person now passes 0.0029% of the time instead of 0.021%, and a real person is rejected about as
+  often as in 2.x (35% vs 34%). `FaceIdService.statusFor(distance)` applies the rule for both.
 
-### verifyMultiple$: same thresholds, fewer real people rejected
+### Verify: same false-match rate, far fewer real people rejected
 
-Human finds the face; the 2.x recognition network (ported to Human's TensorFlow.js, no face-api.js) makes
-the descriptor from the same crop face-api would use. Measured on LFW (7701 images, 8101 same-person and
-2 million different-person pairs), counting "no face found" as a rejection:
+Human finds the face, it is aligned like dlib's face chip (eyes level, 150x150, the framing the model was
+trained on; face-api's crop did not rotate the face), the 2.x recognition network (ported to Human's
+TensorFlow.js, no face-api.js) makes the descriptor, and the descriptor is scaled to length 1. Measured on
+LFW (7701 images, 8101 same-person pairs, every different-person pair: 29.6 million), counting "no face
+found" as a rejection:
 
-| Threshold       | false match 2.x → 3.0 | real person rejected 2.x → 3.0 |
-| --------------- | --------------------- | ------------------------------ |
-| PASS < 0.45     | 0.0036% → 0.0029%     | 55% → 51%                      |
-| SHUBHALI < 0.52 | 0.041% → 0.044%       | 28% → 19%                      |
+| Threshold 2.x → 3.0          | false match 2.x → 3.0 | real person rejected 2.x → 3.0 |
+| ---------------------------- | --------------------- | ------------------------------ |
+| PASS < 0.45 → < 0.325        | 0.0032% → 0.0029%     | 55% → 35%                      |
+| SHUBHALI < 0.52 → < 0.37     | 0.042% → 0.044%       | 28% → 12.5%                    |
+| `verify$` PASS < 0.5 → 0.325 | 0.021% → 0.0029%      | 34% → 35%                      |
 
-So 0.45 / 0.52 / 0.55 stay as they were (now also exported as `FACE_VERIFY_THRESHOLDS`). Most of the
-gain is detection: the 2.x detector found no face in 6.6% of LFW images, Human in 0.04%. Human's own
-recognition models (faceres, insightface, mobilefacenet) were measured too and rejected more real people at
-the same false-match rate, so they are not used. Scripts: `tools/calibrate`.
+Where the gain at `PASS` comes from: detection (the 2.x detector found no face in 6.6% of LFW images, Human
+in 0.04%; 55% → 51%), length-1 descriptors (51% → 41%) and dlib alignment (41% → 35%). Equal-error rate:
+13.5% → 2.4%. Human's own recognition models (faceres, insightface, mobilefacenet) were measured too and
+rejected more real people at the same false-match rate, so they are not used; Human's `match.similarity` is
+plain euclidean distance rescaled, so it brings nothing. Thresholds are exported as
+`FACE_VERIFY_THRESHOLDS`. Scripts: `tools/calibrate`.
 
 ### Liveness
 

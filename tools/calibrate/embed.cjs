@@ -3,8 +3,9 @@
 //   node embed.cjs <v2|v3> <imagesDir> <out.json> [pairs.txt]
 //
 // v2: the 2.x pipeline (face-api SSD detector + 68 landmarks + recognition net).
-// v3: the 3.0 pipeline (Human finds the face, the same recognition net on the face-api crop from
-//     Human's mesh). The library's FaceRecognitionNet port gives identical descriptors (diff 0).
+// v3: the 3.0 pipeline: Human finds the face, it is aligned like dlib's face chip from Human's
+//     mesh, the same recognition net makes the descriptor, scaled to length 1. The library's
+//     FaceRecognitionNet gives the same descriptors (max diff 3e-8 on 40 LFW images).
 // With pairs.txt (LFW format) only the images it uses are processed.
 // Env SHARD=i/n processes every n-th image (run n processes in parallel, then merge).
 const fs = require('fs');
@@ -55,24 +56,38 @@ function decode(tf, file) {
   return tf.tensor3d(raw.data, [raw.height, raw.width, 3], 'int32');
 }
 
-// Same as alignedFaceRect in projects/ngx-face-id/src/lib/face-liveness/face-recognition-net.ts
-const EYE_L = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246];
-const EYE_R = [263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466];
-const MOUTH = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185,
-  78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191];
-function alignedFaceRect(mesh, W, H) {
-  const center = (idx) => {
-    let x = 0, y = 0;
-    for (const i of idx) { x += mesh[i][0]; y += mesh[i][1]; }
-    return { x: x / idx.length, y: y / idx.length };
-  };
-  const le = center(EYE_L), re = center(EYE_R), mo = center(MOUTH);
-  const d = (p) => Math.hypot(mo.x - p.x, mo.y - p.y);
-  const size = Math.floor((d(le) + d(re)) / 2 / 0.45);
-  const x = Math.floor(Math.max(0, (le.x + re.x + mo.x) / 3 - 0.5 * size));
-  const y = Math.floor(Math.max(0, (le.y + re.y + mo.y) / 3 - 0.43 * size));
-  const width = Math.min(size, W - x), height = Math.min(size, H - y);
-  return size > 0 && width > 0 && height > 0 ? { x, y, width, height } : null;
+// Same as faceAlignment in projects/ngx-face-id/src/lib/face-liveness/face-recognition-net.ts:
+// dlib's mean face (68-point numbering, 0..1) in a 150x150 chip with padding 0.25.
+const SIZE = 150, PAD = 0.25;
+const chip = (v) => ((v + PAD) / (1 + 2 * PAD)) * SIZE;
+const ALIGN_POINTS = [
+  { mesh: 33, x: chip(0.121737), y: chip(0.216423) },  // 36
+  { mesh: 133, x: chip(0.334606), y: chip(0.231733) }, // 39
+  { mesh: 362, x: chip(0.645647), y: chip(0.231733) }, // 42
+  { mesh: 263, x: chip(0.858516), y: chip(0.216423) }, // 45
+  { mesh: 2, x: chip(0.490127), y: chip(0.628106) },   // 33
+];
+function faceAlignment(mesh) {
+  const src = ALIGN_POINTS.map((p) => mesh[p.mesh]);
+  const n = src.length;
+  let sx = 0, sy = 0, dx = 0, dy = 0;
+  src.forEach(([x, y], i) => { sx += x; sy += y; dx += ALIGN_POINTS[i].x; dy += ALIGN_POINTS[i].y; });
+  sx /= n; sy /= n; dx /= n; dy /= n;
+  let a = 0, b = 0, d = 0;
+  src.forEach(([x0, y0], i) => {
+    const x = x0 - sx, y = y0 - sy, u = ALIGN_POINTS[i].x - dx, v = ALIGN_POINTS[i].y - dy;
+    a += x * u + y * v; b += x * v - y * u; d += x * x + y * y;
+  });
+  if (d <= 0) return null;
+  a /= d; b /= d;
+  return { a, b, tx: dx - (a * sx - b * sy), ty: dy - (b * sx + a * sy) };
+}
+function alignedChip(tf, image, { a, b, tx, ty }) {
+  const det = a * a + b * b, ia = a / det, ib = -b / det;
+  const inverse = tf.tensor2d([[ia, -ib, -(ia * tx - ib * ty), ib, ia, -(ib * tx + ia * ty), 0, 0]]);
+  const out = tf.image.transform(image, inverse, 'bilinear', 'constant', 0, [SIZE, SIZE]);
+  inverse.dispose();
+  return out;
 }
 
 async function createEmbedder() {
@@ -122,17 +137,21 @@ async function createEmbedder() {
   await human.load();
   await faceapi.nets.faceRecognitionNet.loadFromDisk(LIB_MODELS);
   return async (file) => {
-    const t = decode(human.tf, file);
+    const tf = human.tf;
+    const t = decode(tf, file);
     const f = (await human.detect(t)).face[0];
-    const rect = f && f.mesh && f.mesh.length >= 468 ? alignedFaceRect(f.mesh, t.shape[1], t.shape[0]) : null;
-    if (!rect) {
-      human.tf.dispose(t);
+    const alignment = f && f.mesh && f.mesh.length >= 468 ? faceAlignment(f.mesh) : null;
+    if (!alignment) {
+      tf.dispose(t);
       return null;
     }
-    const crop = human.tf.slice3d(t, [rect.y, rect.x, 0], [rect.height, rect.width, 3]);
-    const desc = await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(crop);
-    human.tf.dispose([t, crop]);
-    return Array.from(desc);
+    const image = tf.expandDims(tf.cast(t, 'float32'), 0);
+    const c = alignedChip(tf, image, alignment);
+    const face = tf.squeeze(c, [0]);
+    const desc = Array.from(await faceapi.nets.faceRecognitionNet.computeFaceDescriptor(face));
+    tf.dispose([t, image, c, face]);
+    const len = Math.hypot(...desc);
+    return desc.map((v) => v / len);
   };
 }
 

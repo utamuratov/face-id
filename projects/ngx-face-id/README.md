@@ -137,35 +137,49 @@ Demo'da `?debug=1` bilan kamera ostida har kadrdagi qiymatlar va oxirgi hisobot 
 
 ## Natija
 
-`verifyMultiple$(reference, frames)` qaror qabul qilishda **eng o'xshash** kadrga qaraydi (euclidean distance). Ikki rasmni solishtiradigan `verify$(a, b)` xuddi shu chegaralar bilan ikki rasm orasidagi masofaga qaraydi:
+`verifyMultiple$(reference, frames)` qaror qabul qilishda **eng o'xshash** kadrga qaraydi. Ikki rasmni solishtiradigan `verify$(a, b)` xuddi shu chegaralar bilan ikki rasm orasidagi masofaga qaraydi.
+Masofa: uzunligi 1 ga keltirilgan descriptor'lar orasidagi euclidean masofa (0..2; cosine o'xshashlik bilan bir xil tartib).
 
 | Eng yaqin kadr masofasi | `status`   |
 | ----------------------- | ---------- |
-| < 0.45                  | `PASS`     |
-| 0.45 – 0.52             | `SHUBHALI` |
-| ≥ 0.52                  | `FAIL`     |
+| < 0.325                 | `PASS`     |
+| 0.325 – 0.37            | `SHUBHALI` |
+| ≥ 0.37                  | `FAIL`     |
+
+`similarity`: foydalanuvchiga ko'rsatish uchun o'xshashlik foizi, qarorga bog'langan: **PASS ≥ 80%, SHUBHALI 60–79%, FAIL < 60%**, hech qachon statusga zid chiqmaydi.
+Chegaralar orasida chiziqli: masofa ≤ 0.2 → 100%, 0.325 → 80%, 0.37 → 60%, ≥ 0.5 → 0%. LFW'da bir odamning odatdagi jufti ~83%, begonalarning eng o'xshash 1% i ~32% va undan past.
+`verifyMultiple$`da foiz qaror chiqargan (eng yaqin) kadrdan olinadi.
 
 `FaceVerifyResult`da yana quyidagilar bor:
 - `verySimilarFaceOrderIndex` / `verySimilarFaceDistance`: eng yaqin kadr (keyingi tekshiruvga yoki arxivga shu kadrni yuborish mumkin);
-- `veryStrangeFaceOrderIndex`: 0.55 dan uzoq kadrlarning eng yomoni;
+- `veryStrangeFaceOrderIndex`: 0.39 dan uzoq kadrlarning eng yomoni;
 - `avgDistance` va `details.distances`: har bir kadr bo'yicha masofa.
 
 Kirishga faqat `PASS` ruxsat beradi; `SHUBHALI` va `FAIL` sabab sifatida yozib qo'yish uchun.
 Chegaralar `FACE_VERIFY_THRESHOLDS`da va unit testlar bilan qotirilgan.
 
+3.0 masofalari 2.x dagidan kichik: 2.x dagi 0.45 / 0.52 bilan solishtirmang. `getDescriptor` bilan saqlangan 2.x descriptor'larini qayta hisoblang.
+
 ### Chegaralar qanday tanlangan
 
-3.0 da yuzni Human topadi, descriptor'ni esa 2.x dagi yuzni tanish modeli beradi. Shu sabab chegaralar ochiq [LFW](http://vis-www.cs.umass.edu/lfw/) to'plamida qayta o'lchandi: 7701 rasm, bir odamning 8101 juft rasmi va begona odamlarning 2 mln jufti.
+3.0 da yuzni Human topadi, dlib uslubida tekislanadi (ko'zlar gorizontal, yuz 150x150 ichida bir xil o'rinda; model shunday rasmlarda o'qitilgan), descriptor'ni 2.x dagi yuzni tanish modeli beradi va uning uzunligi 1 ga keltiriladi.
+Chegaralar ochiq [LFW](http://vis-www.cs.umass.edu/lfw/) to'plamida o'lchandi: 7701 rasm, bir odamning 8101 juft rasmi va begona odamlarning **hamma** jufti (29.6 mln).
 Ko'rsatkichlar xalqaro usulda (ISO/IEC 19795): **FMR** (begona odam o'tib ketadi) va **FNMR** (o'z egasi rad etiladi; yuz topilmagan rasm ham rad etish deb sanaladi).
+Har bir 3.0 chegarasi 2.x dagi FMR'ga teng qilib tanlandi: xavfsizlik o'zgarmadi, o'lchangan narsa haqiqiy odamni rad etish.
 
-| Chegara         | FMR 2.x | FMR 3.0 | FNMR 2.x | FNMR 3.0 |
-| --------------- | ------- | ------- | -------- | -------- |
-| PASS < 0.45     | 0.0036% | 0.0029% | 55%      | 51%      |
-| SHUBHALI < 0.52 | 0.041%  | 0.044%  | 28%      | 19%      |
+| Chegara (2.x → 3.0)            | FMR 2.x | FMR 3.0 | FNMR 2.x | FNMR 3.0 |
+| ------------------------------ | ------- | ------- | -------- | -------- |
+| PASS < 0.45 → < 0.325          | 0.0032% | 0.0029% | 55%      | 35%      |
+| SHUBHALI < 0.52 → < 0.37       | 0.042%  | 0.044%  | 28%      | 12.5%    |
+| `verify$` PASS < 0.5 → < 0.325 | 0.021%  | 0.0029% | 34%      | 35%      |
 
-Xavfsizlik 2.x darajasida qoldi, haqiqiy odam esa kamroq rad etiladi.
-2.x da `verify$` yumshoqroq edi (`PASS` < 0.5): unda begona odam 0.020% hollarda o'tardi, 3.0 da 0.0029%. Buning narxi: bitta juft rasmda haqiqiy odam LFW'da 34% o'rniga 51% hollarda rad etiladi. Asosiy sabab: 2.x detektori LFW rasmlarining 6.6% ida yuz topmasdi, Human esa 0.04% ida.
-Human'ning o'z yuzni tanish modellari (faceres, insightface, mobilefacenet) ham sinaldi: bir xil FMR'da ular ko'proq odamni rad etdi (faceres: PASS darajasida 57%, SHUBHALI darajasida 38%).
+Nimadan yutildi (PASS darajasida, FNMR):
+- yuzni topish: 2.x detektori LFW rasmlarining 6.6% ida yuz topmasdi, Human 0.04% ida (55% → 51%);
+- descriptor uzunligini 1 ga keltirish (51% → 41%);
+- dlib uslubida tekislash (41% → 35%).
+
+`verify$` 2.x da yumshoqroq edi; endi u `verifyMultiple$` bilan bir xil: begona odam 7 baravar kam o'tadi, haqiqiy odamni rad etish esa 2.x darajasida qoldi.
+Human'ning o'z yuzni tanish modellari (faceres, insightface, mobilefacenet) ham sinaldi: bir xil FMR'da ular ko'proq odamni rad etdi (faceres: PASS darajasida 57%, SHUBHALI darajasida 38%). Human'ning `match.similarity` usuli ham oddiy euclidean masofa (0..1 ga o'girilgan), undan foyda yo'q.
 LFW'dagi FNMR liveness kadrlariga qaraganda ancha yuqori: unda rasmlar har xil yillarda va burchaklarda olingan. Ishlab chiqarishda 3 ta kadrdan eng yaqini olinadi, bu FNMR'ni yanada pasaytiradi.
 O'lchash skriptlari: repo'dagi [`tools/calibrate`](https://github.com/utamuratov/face-id/tree/main/tools/calibrate). Ularni o'z rasmlaringizda ham ishga tushirish mumkin.
 

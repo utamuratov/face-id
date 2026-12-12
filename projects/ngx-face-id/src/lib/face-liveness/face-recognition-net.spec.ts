@@ -1,50 +1,66 @@
-import { alignedFaceRect, MESH_EYE_LEFT, MESH_EYE_RIGHT, MESH_MOUTH } from './face-recognition-net';
+import { ALIGN_POINTS, FaceAlignment, faceAlignment, toUnitLength } from './face-recognition-net';
 
-/**
- * Soxta mesh: ko'z va og'iz konturlari bitta nuqtada.
- * Ko'zlar (100, 100) va (200, 100), og'iz (150, 190): ko'zlardan og'izgacha ~103.
- */
-function mesh(shift = { x: 0, y: 0 }) {
+/** Soxta mesh: tekislash nuqtalari shablonda, `place` bilan rasmga ko'chirilgan. */
+function mesh(place: (x: number, y: number) => [number, number]) {
   const m: number[][] = Array.from({ length: 468 }, () => [0, 0, 0]);
-  const put = (idx: number[], x: number, y: number) =>
-    idx.forEach((i) => (m[i] = [x + shift.x, y + shift.y, 0]));
-  put(MESH_EYE_LEFT, 100, 100);
-  put(MESH_EYE_RIGHT, 200, 100);
-  put(MESH_MOUTH, 150, 190);
+  for (const p of ALIGN_POINTS) m[p.mesh] = [...place(p.x, p.y), 0];
   return m;
 }
 
+const apply = ({ a, b, tx, ty }: FaceAlignment, x: number, y: number) => [a * x - b * y + tx, b * x + a * y + ty];
+
 /**
- * Bu qirqim LFW'da o'lchangan descriptor'lar bilan bir xil bo'lishi kerak:
- * formula o'zgarsa, chegaralar (0.45 / 0.52) qayta o'lchanishi kerak.
+ * Bu tekislash LFW'da o'lchangan descriptor'lar bilan bir xil bo'lishi kerak:
+ * shablon yoki nuqtalar o'zgarsa, chegaralar (0.325 / 0.37) qayta o'lchanishi kerak.
  */
-describe('alignedFaceRect', () => {
-  it('is face-api align(): side = eye-to-mouth / 0.45, centred at 0.5 / 0.43', () => {
-    const toMouth = Math.hypot(50, 90);
-    const size = Math.floor(toMouth / 0.45);
-    const refX = (100 + 200 + 150) / 3;
-    const refY = (100 + 100 + 190) / 3;
-
-    expect(alignedFaceRect(mesh(), 1000, 1000)).toEqual({
-      x: Math.floor(refX - 0.5 * size),
-      y: Math.floor(refY - 0.43 * size),
-      width: size,
-      height: size,
-    });
+describe('faceAlignment', () => {
+  it('is dlib face chip 150 / padding 0.25: eyes, inner corners and nose bottom', () => {
+    expect(ALIGN_POINTS.map((p) => p.mesh)).toEqual([33, 133, 362, 263, 2]);
+    // dlib shablonidagi 36-nuqta: (0.121737 + 0.25) / 1.5 * 150
+    expect(ALIGN_POINTS[0].x).toBeCloseTo(37.1737, 3);
+    expect(ALIGN_POINTS[0].y).toBeCloseTo(46.6423, 3);
   });
 
-  it('clips at the image border', () => {
-    const r = alignedFaceRect(mesh({ x: -100, y: -50 }), 300, 200)!;
+  it('is the identity when the face already sits on the template', () => {
+    const t = faceAlignment(mesh((x, y) => [x, y]))!;
 
-    expect(r.x).toBe(0);
-    expect(r.y).toBe(0);
-    expect(r.width).toBeLessThanOrEqual(300);
-    expect(r.height).toBeLessThanOrEqual(200);
+    expect(t.a).toBeCloseTo(1, 9);
+    expect(t.b).toBeCloseTo(0, 9);
+    expect(t.tx).toBeCloseTo(0, 6);
+    expect(t.ty).toBeCloseTo(0, 6);
   });
 
-  it('is null without a full mesh or for a face outside the image', () => {
-    expect(alignedFaceRect(undefined, 100, 100)).toBeNull();
-    expect(alignedFaceRect([[1, 2, 3]], 100, 100)).toBeNull();
-    expect(alignedFaceRect(mesh({ x: 5000, y: 0 }), 300, 300)).toBeNull();
+  it('undoes rotation, scale and shift of a tilted face', () => {
+    const angle = (25 * Math.PI) / 180;
+    const place = (x: number, y: number): [number, number] => [
+      3 * (Math.cos(angle) * x - Math.sin(angle) * y) + 400,
+      3 * (Math.sin(angle) * x + Math.cos(angle) * y) + 120,
+    ];
+    const t = faceAlignment(mesh(place))!;
+
+    for (const p of ALIGN_POINTS) {
+      const [x, y] = apply(t, ...place(p.x, p.y));
+      expect(x).toBeCloseTo(p.x, 6);
+      expect(y).toBeCloseTo(p.y, 6);
+    }
+  });
+
+  it('is null without a full mesh or for collapsed points', () => {
+    expect(faceAlignment(undefined)).toBeNull();
+    expect(faceAlignment([[1, 2, 3]])).toBeNull();
+    expect(faceAlignment(mesh(() => [10, 10]))).toBeNull();
+  });
+});
+
+describe('toUnitLength', () => {
+  it('scales the descriptor to length 1 and keeps its direction', () => {
+    expect(Array.from(toUnitLength(Float32Array.from([3, 4])))).toEqual([
+      expect.closeTo(0.6, 6),
+      expect.closeTo(0.8, 6),
+    ]);
+  });
+
+  it('leaves a zero vector alone', () => {
+    expect(Array.from(toUnitLength(new Float32Array(3)))).toEqual([0, 0, 0]);
   });
 });
