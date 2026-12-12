@@ -4,74 +4,100 @@
  * (`face_recognition_model-*`) va shu ~100 qator.
  *
  * Nega Human'ning o'z faceres modeli emas: LFW'da o'lchanganda (7701 rasm, 8101 haqiqiy va
- * 2 mln begona juftlik) bir xil FMR'da faceres ko'proq haqiqiy odamni rad etdi (PASS: 57% ga 51%,
- * SHUBHALI: 38% ga 19%). Yuzni Human topib, descriptor'ni shu tarmoq berganda eng yaxshi natija
- * chiqdi va 2.x dagi chegaralar (0.45 / 0.52) o'zgarmay qoldi. Batafsil: README "Natija".
+ * 29.6 mln begona juftlik) bir xil FMR'da faceres ko'proq haqiqiy odamni rad etdi. Yuzni Human
+ * topib, dlib uslubida tekislab, descriptor'ni shu tarmoq berganda eng yaxshi natija chiqdi.
+ * Batafsil: README "Chegaralar qanday tanlangan".
  *
  * Manba: https://github.com/vladmandic/face-api/tree/master/src/faceRecognitionNet (MIT),
  * asli https://github.com/justadudewhohacks/face-api.js (MIT).
  */
-import type { Rect } from './liveness-signals';
-
 /** Human'ning `tf` nomlar maydoni (tipi `any` sifatida e'lon qilingan). */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Tf = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Tensor = any;
 
-/** Tarmoq kirishi: face-api'dagidek 150x150, kvadratga markazlab to'ldirilgan. */
+/** Tarmoq kirishi: 150x150 tekislangan yuz. */
 const INPUT_SIZE = 150;
 const MEAN_RGB = [122.782, 117.001, 104.298];
 
-// Human facemesh (468 nuqta) dagi ko'z va og'iz konturlari: face-api 68 nuqtali
-// landmark'larining 36-41 (chap ko'z), 42-47 (o'ng ko'z) va 48-67 (og'iz) nuqtalari o'rni.
-// "Chap/o'ng" kadr bo'yicha (ko'zgusiz).
-export const MESH_EYE_LEFT = [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246];
-export const MESH_EYE_RIGHT = [
-  263, 249, 390, 373, 374, 380, 381, 382, 362, 398, 384, 385, 386, 387, 388, 466,
-];
-export const MESH_MOUTH = [
-  61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185, 78, 95,
-  88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191,
+/**
+ * Tekislash shabloni: dlib `get_face_chip_details(det, 150, 0.25)` dagi o'rtacha yuz shakli
+ * (68 nuqtali raqamlash, 0..1) va unga mos Human facemesh nuqtalari. Model aynan shunday
+ * tekislangan rasmlarda o'qitilgan: ko'zlar gorizontal, yuz 150x150 ichida bir xil o'rinda.
+ * face-api'ning qirqimi yuzni aylantirmasdi; bu tekislash LFW'da bir xil FMR'da haqiqiy
+ * odamni rad etishni kamaytirdi (README "Chegaralar qanday tanlangan").
+ * "Chap/o'ng" kadr bo'yicha (ko'zgusiz).
+ */
+const CHIP_PADDING = 0.25;
+const chipPoint = (v: number) => ((v + CHIP_PADDING) / (1 + 2 * CHIP_PADDING)) * INPUT_SIZE;
+export const ALIGN_POINTS: readonly { mesh: number; x: number; y: number }[] = [
+  { mesh: 33, x: chipPoint(0.121737), y: chipPoint(0.216423) }, // 36: ko'zning tashqi burchagi (chapdagi)
+  { mesh: 133, x: chipPoint(0.334606), y: chipPoint(0.231733) }, // 39: ko'zning ichki burchagi (chapdagi)
+  { mesh: 362, x: chipPoint(0.645647), y: chipPoint(0.231733) }, // 42: ko'zning ichki burchagi (o'ngdagi)
+  { mesh: 263, x: chipPoint(0.858516), y: chipPoint(0.216423) }, // 45: ko'zning tashqi burchagi (o'ngdagi)
+  { mesh: 2, x: chipPoint(0.490127), y: chipPoint(0.628106) }, // 33: burun osti
 ];
 
 type Mesh = readonly (readonly (number | undefined)[])[];
 
-function center(mesh: Mesh, idx: readonly number[]): { x: number; y: number } | null {
-  let x = 0;
-  let y = 0;
-  for (const i of idx) {
-    const [px, py] = mesh[i] ?? [];
-    if (typeof px !== 'number' || typeof py !== 'number') return null;
-    x += px;
-    y += py;
-  }
-  return { x: x / idx.length, y: y / idx.length };
+/**
+ * O'xshashlik almashtirishi (masshtab + burish + siljitish): rasm nuqtasi (x, y) qirqimda
+ * (a·x − b·y + tx, b·x + a·y + ty) ga tushadi.
+ */
+export interface FaceAlignment {
+  a: number;
+  b: number;
+  tx: number;
+  ty: number;
 }
 
 /**
- * Descriptor uchun yuz qirqimi: face-api `FaceLandmarks.align()` formulasi, Human mesh'i bilan.
- * Kvadrat: tomoni ko'zlardan og'izgacha o'rtacha masofa / 0.45, markazi ko'zlar va og'iz
- * o'rtasidan (x: 0.5, y: 0.43). Kadr chegarasidan chiqqan qismi kesiladi.
- * Mesh to'liq bo'lmasa yoki qirqim bo'sh bo'lsa null.
+ * Mesh'dagi {@link ALIGN_POINTS} ni shablonga eng kichik kvadratlar usulida olib boradigan
+ * almashtirish (dlib'dagidek). Mesh to'liq bo'lmasa null.
  */
-export function alignedFaceRect(mesh: Mesh | undefined, imageWidth: number, imageHeight: number): Rect | null {
+export function faceAlignment(mesh: Mesh | undefined): FaceAlignment | null {
   if (!mesh) return null;
-  const le = center(mesh, MESH_EYE_LEFT);
-  const re = center(mesh, MESH_EYE_RIGHT);
-  const mo = center(mesh, MESH_MOUTH);
-  if (!le || !re || !mo) return null;
+  const src: [number, number][] = [];
+  for (const p of ALIGN_POINTS) {
+    const [x, y] = mesh[p.mesh] ?? [];
+    if (typeof x !== 'number' || typeof y !== 'number' || !isFinite(x) || !isFinite(y)) return null;
+    src.push([x, y]);
+  }
+  const n = src.length;
+  let sx = 0, sy = 0, dx = 0, dy = 0;
+  src.forEach(([x, y], i) => {
+    sx += x;
+    sy += y;
+    dx += ALIGN_POINTS[i].x;
+    dy += ALIGN_POINTS[i].y;
+  });
+  sx /= n;
+  sy /= n;
+  dx /= n;
+  dy /= n;
+  let a = 0, b = 0, d = 0;
+  src.forEach(([x0, y0], i) => {
+    const x = x0 - sx;
+    const y = y0 - sy;
+    const u = ALIGN_POINTS[i].x - dx;
+    const v = ALIGN_POINTS[i].y - dy;
+    a += x * u + y * v;
+    b += x * v - y * u;
+    d += x * x + y * y;
+  });
+  if (d <= 0) return null;
+  a /= d;
+  b /= d;
+  return { a, b, tx: dx - (a * sx - b * sy), ty: dy - (b * sx + a * sy) };
+}
 
-  const toMouth = (p: { x: number; y: number }) => Math.hypot(mo.x - p.x, mo.y - p.y);
-  const size = Math.floor((toMouth(le) + toMouth(re)) / 2 / 0.45);
-  const refX = (le.x + re.x + mo.x) / 3;
-  const refY = (le.y + re.y + mo.y) / 3;
-  const x = Math.floor(Math.max(0, refX - 0.5 * size));
-  const y = Math.floor(Math.max(0, refY - 0.43 * size));
-  const width = Math.min(size, imageWidth - x);
-  const height = Math.min(size, imageHeight - y);
-  if (size <= 0 || width <= 0 || height <= 0) return null;
-  return { x, y, width, height };
+/** Uzunligi 1 ga keltirilgan vektor. Nol vektor o'zgarmaydi. */
+export function toUnitLength(v: Float32Array): Float32Array {
+  let sum = 0;
+  for (const x of v) sum += x * x;
+  const len = Math.sqrt(sum);
+  return len > 0 ? v.map((x) => x / len) : v;
 }
 
 interface ConvLayer {
@@ -146,49 +172,51 @@ export class FaceRecognitionNet {
     return new FaceRecognitionNet(tf, conv('conv32_down'), residuals, need('fc', 2));
   }
 
-  /** `rect` qirqimidan 128 o'lchamli descriptor. Masofa: oddiy euclidean (normallashtirilmaydi). */
-  async descriptor(input: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement, rect: Rect): Promise<Float32Array> {
+  /**
+   * Tekislangan yuzdan 128 o'lchamli descriptor, uzunligi 1 ga keltirilgan. Ikki descriptor
+   * orasidagi euclidean masofa 0..2 oralig'ida (cosine o'xshashlik bilan bir xil tartib):
+   * LFW'da bu xom masofadan kamroq haqiqiy odamni rad etdi.
+   */
+  async descriptor(
+    input: HTMLImageElement | HTMLCanvasElement | HTMLVideoElement,
+    alignment: FaceAlignment,
+  ): Promise<Float32Array> {
     const pixels: Tensor = this.tf.browser.fromPixels(input);
     try {
-      return await this.descriptorFromPixels(pixels, rect);
+      return await this.descriptorFromPixels(pixels, alignment);
     } finally {
       pixels.dispose();
     }
   }
 
   /** {@link descriptor}, rasm o'rniga [h, w, 3] tensor bilan (Node'da tekshirish uchun ham). */
-  async descriptorFromPixels(pixels: Tensor, rect: Rect): Promise<Float32Array> {
+  async descriptorFromPixels(pixels: Tensor, alignment: FaceAlignment): Promise<Float32Array> {
     const tf = this.tf;
     const out: Tensor = tf.tidy(() => {
-      const crop = tf.slice(pixels, [rect.y, rect.x, 0], [rect.height, rect.width, 3]);
-      return this.forward(this.toInput(tf.expandDims(tf.cast(crop, 'float32'), 0)));
+      const image = tf.expandDims(tf.cast(pixels, 'float32'), 0);
+      return this.forward(this.toInput(this.chip(image, alignment)));
     });
     try {
-      return Float32Array.from(await out.data());
+      return toUnitLength(Float32Array.from(await out.data()));
     } finally {
       out.dispose();
     }
   }
 
-  /** face-api `NetInput.toBatchTensor(150, true)` + `normalize`: kvadratga markazlab to'ldirish, 150x150, o'rtacha rangni ayirish. */
+  /** 150x150 tekislangan qirqim (dlib face chip). Rasmdan tashqari joy qora. */
+  private chip(image: Tensor, { a, b, tx, ty }: FaceAlignment): Tensor {
+    const tf = this.tf;
+    // tf.image.transform qirqim nuqtasidan rasm nuqtasiga teskari almashtirishni oladi
+    const det = a * a + b * b;
+    const ia = a / det;
+    const ib = -b / det;
+    const inverse = tf.tensor2d([[ia, -ib, -(ia * tx - ib * ty), ib, ia, -(ib * tx + ia * ty), 0, 0]]);
+    return tf.image.transform(image, inverse, 'bilinear', 'constant', 0, [INPUT_SIZE, INPUT_SIZE]);
+  }
+
+  /** face-api `normalize`: o'rtacha rangni ayirib, 255 ga bo'lish. */
   private toInput(x: Tensor): Tensor {
     const tf = this.tf;
-    const [, height, width] = x.shape as number[];
-    if (height !== width) {
-      const diff = Math.abs(height - width);
-      const append = Math.round(diff * 0.5);
-      const prepend = diff - append;
-      const axis = height > width ? 2 : 1;
-      const pad = (amount: number) => {
-        const shape = [...x.shape];
-        shape[axis] = amount;
-        return tf.fill(shape, 0, 'float32');
-      };
-      x = tf.concat(prepend ? [pad(prepend), x, pad(append)] : [x, pad(append)], axis);
-    }
-    if (x.shape[1] !== INPUT_SIZE || x.shape[2] !== INPUT_SIZE) {
-      x = tf.image.resizeBilinear(x, [INPUT_SIZE, INPUT_SIZE], false, false);
-    }
     return tf.div(tf.sub(x, tf.tensor1d(MEAN_RGB)), 255);
   }
 

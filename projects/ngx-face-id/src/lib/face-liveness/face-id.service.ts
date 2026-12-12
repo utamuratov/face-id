@@ -1,17 +1,17 @@
 import { inject, Injectable, signal } from '@angular/core';
 import { NGX_FACE_ID_CONFIG } from '@utamuratov/ngx-face-id/config';
 import { defer, Observable } from 'rxjs';
-import { alignedFaceRect, FaceRecognitionNet } from './face-recognition-net';
+import { faceAlignment, FaceRecognitionNet } from './face-recognition-net';
 import { euclideanDistance, HumanEngine } from './human-engine';
 
 export type FaceVerifyStatus = 'PASS' | 'SHUBHALI' | 'FAIL';
 
 /**
- * Qaror chegaralari: 128 o'lchamli descriptor'lar orasidagi euclidean masofa. verifyMultiple$ uchun
- * 2.x dagi bilan bir xil; verify$ 3.0 dan boshlab ham shularni ishlatadi (2.x da 0.5 / 0.6 edi).
- * 3.0 da yuzni Human topadi, shuning uchun ular LFW'da qayta o'lchandi: shu chegaralarda begona
- * odamni o'tkazib yuborish (FMR) 2.x darajasida qoldi, haqiqiy odamni rad etish (FNMR) esa
- * kamaydi. Batafsil: README "Natija".
+ * Qaror chegaralari: uzunligi 1 ga keltirilgan 128 o'lchamli descriptor'lar orasidagi euclidean
+ * masofa (0..2). 3.0 da yuz dlib uslubida tekislanadi va descriptor normallanadi, shuning uchun
+ * masofalar 2.x dagidan kichik. Chegaralar LFW'da 2.x dagi FMR'ga teng qilib tanlandi
+ * (begona odam o'tishi o'zgarmadi), haqiqiy odamni rad etish (FNMR) esa kamaydi.
+ * Batafsil: README "Chegaralar qanday tanlangan".
  * O'zgartirish tekshiruvdan kim o'tishini o'zgartiradi: faqat major versiyada.
  */
 export const FACE_VERIFY_THRESHOLDS = {
@@ -19,17 +19,26 @@ export const FACE_VERIFY_THRESHOLDS = {
    * Shundan kichik bo'lsa PASS: verify$ da ikki rasm orasidagi masofa, verifyMultiple$ da eng
    * yaqin kadr. Faqat PASS kirishga ruxsat beradi.
    */
-  pass: 0.45,
+  pass: 0.325,
   /** Shundan kichik bo'lsa SHUBHALI (xabar sifatida), aks holda FAIL. */
-  doubt: 0.52,
+  doubt: 0.37,
   /** Shundan uzoq kadrlarning eng yomoni veryStrangeFaceOrderIndex bo'ladi. */
-  strange: 0.55,
-  /** distanceToSimilarity: shu masofa va undan uzoq 0% o'xshashlik. */
-  zeroSimilarity: 0.6,
+  strange: 0.39,
+  /** distanceToSimilarity: shu masofa va undan yaqin 100% o'xshashlik (haqiqiy juftlarning eng yaxshi ~3%). */
+  fullSimilarity: 0.2,
+  /** distanceToSimilarity: shu masofa va undan uzoq 0% o'xshashlik (begona odamlarning ko'pchiligi). */
+  zeroSimilarity: 0.5,
 } as const;
+
+/**
+ * O'xshashlik foizi qarorga bog'langan: PASS doim shundan yuqori yoki teng, SHUBHALI
+ * `doubt`..`pass − 1`, FAIL `doubt` dan past. Foiz faqat ko'rsatish uchun, qaror masofa bo'yicha.
+ */
+export const FACE_SIMILARITY_BANDS = { pass: 80, doubt: 60 } as const;
 
 export interface FaceVerifyResult {
   distance: number;
+  /** Ko'rsatish uchun foiz (0..100), qaror chiqargan masofadan: PASS ≥ 80, SHUBHALI 60–79, FAIL < 60. */
   similarity: number;
   status: FaceVerifyStatus;
   verySimilarFaceOrderIndex?: number;
@@ -151,19 +160,21 @@ export class FaceIdService {
   }
 
   /**
-   * Rasmdagi yuz descriptor'i (128 o'lcham). Yuzni Human topadi, descriptor'ni face-api'ning
-   * yuzni tanish tarmog'i beradi. Yuz bo'lmasa Error('Yuz topilmadi').
+   * Rasmdagi yuz descriptor'i (128 o'lcham, uzunligi 1). Yuzni Human topadi, dlib uslubida
+   * tekislanadi, descriptor'ni face-api'ning yuzni tanish tarmog'i beradi.
+   * 2.x da saqlangan descriptor'lar bilan solishtirib bo'lmaydi: ularni qayta hisoblang.
+   * Yuz bo'lmasa Error('Yuz topilmadi').
    */
   async getDescriptor(img: HTMLImageElement | HTMLCanvasElement): Promise<Float32Array> {
     const net = await this.recognition();
     // Rasm asl o'lchamida: <img> sahifada kichik ko'rsatilsa ham detektor va qirqim bir xil piksellarda
     const canvas = toCanvas(img);
     const face = await this.engine.detect(canvas, { antispoof: false });
-    const rect = alignedFaceRect(face?.mesh, canvas.width, canvas.height);
-    if (!rect) {
+    const alignment = faceAlignment(face?.mesh);
+    if (!alignment) {
       throw new Error('Yuz topilmadi');
     }
-    return net.descriptor(canvas, rect);
+    return net.descriptor(canvas, alignment);
   }
 
   async compareFaces(oldImg: HTMLImageElement, newImg: HTMLImageElement) {
@@ -173,10 +184,41 @@ export class FaceIdService {
     return euclideanDistance(descriptor1, descriptor2);
   }
 
+  /**
+   * Masofadan foydalanuvchiga ko'rsatiladigan o'xshashlik foizi (0..100). Chegaralar orasida
+   * chiziqli: `fullSimilarity` → 100, `pass` → 80, `doubt` → 60, `zeroSimilarity` → 0.
+   * Foiz statusga hech qachon zid chiqmaydi: PASS ≥ 80, SHUBHALI 60–79, FAIL < 60.
+   */
   distanceToSimilarity(distance: number): number {
-    const maxDistance = FACE_VERIFY_THRESHOLDS.zeroSimilarity;
-    const similarity = Math.max(0, 1 - distance / maxDistance) * 100;
-    return Math.round(similarity);
+    const t = FACE_VERIFY_THRESHOLDS;
+    const bands = FACE_SIMILARITY_BANDS;
+    const points: [number, number][] = [
+      [t.fullSimilarity, 100],
+      [t.pass, bands.pass],
+      [t.doubt, bands.doubt],
+      [t.zeroSimilarity, 0],
+    ];
+
+    let percent = 0;
+    if (distance <= points[0][0]) {
+      percent = 100;
+    } else {
+      for (let i = 1; i < points.length; i++) {
+        const [d0, p0] = points[i - 1];
+        const [d1, p1] = points[i];
+        if (distance < d1) {
+          percent = p0 + ((distance - d0) / (d1 - d0)) * (p1 - p0);
+          break;
+        }
+      }
+    }
+
+    // Yaxlitlash chegarada statusdan oshib ketmasin (masalan, 0.325 → 80 emas, 79)
+    let rounded = Math.round(percent);
+    const status = this.statusFor(distance);
+    if (status !== 'PASS') rounded = Math.min(rounded, bands.pass - 1);
+    if (status === 'FAIL') rounded = Math.min(rounded, bands.doubt - 1);
+    return rounded;
   }
 
   verify$(first: HTMLImageElement, second: HTMLImageElement): Observable<FaceVerifyResult> {
@@ -235,7 +277,8 @@ export class FaceIdService {
 
     return {
       distance: minDistance,
-      similarity: this.distanceToSimilarity(avgDistance),
+      // Foiz qaror chiqargan (eng yaqin) kadrdan: status bilan doim mos
+      similarity: this.distanceToSimilarity(verySimilarFaceDistance),
       status,
       verySimilarFaceOrderIndex,
       verySimilarFaceDistance,
