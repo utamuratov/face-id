@@ -5,7 +5,9 @@ import {
   LivenessService,
   NgxFaceLiveness,
 } from '@utamuratov/ngx-face-id';
+import { ActivatedRoute } from '@angular/router';
 import { finalize, from, map, switchMap } from 'rxjs';
+import { LivenessDebug } from '../shared/liveness-debug';
 import { Verdict } from '../shared/verdict';
 
 const STEPS = ['Rasm', 'Kamera', 'Natija'];
@@ -16,7 +18,7 @@ const STEPS = ['Rasm', 'Kamera', 'Natija'];
  */
 @Component({
   selector: 'app-ngx-face-id',
-  imports: [NgxFaceLiveness, Verdict],
+  imports: [NgxFaceLiveness, Verdict, LivenessDebug],
   template: `
     <section class="space-y-5">
       <div>
@@ -93,6 +95,10 @@ const STEPS = ['Rasm', 'Kamera', 'Natija'];
           }
         </div>
 
+        @if (debug) {
+          <app-liveness-debug />
+        }
+
         @if (step() === 1) {
           <ul class="grid gap-2 text-sm text-slate-600 sm:grid-cols-3">
             <li class="rounded-xl bg-white p-3">💡 Yorug‘ joyda turing</li>
@@ -140,6 +146,8 @@ export class NgxFaceId {
   private liveness = inject(LivenessService);
 
   protected readonly steps = STEPS;
+  /** ?debug=1: threshold calibration panel under the camera. */
+  protected readonly debug = inject(ActivatedRoute).snapshot.queryParamMap.has('debug');
   protected referenceSrc = signal<string | null>(null);
   protected attempt = signal(1);
   protected checking = signal(false);
