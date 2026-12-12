@@ -1,5 +1,73 @@
 # Changelog
 
+## 3.0.0
+
+face-api.js is replaced by [Human](https://github.com/vladmandic/human). Verify keeps its thresholds and
+lets fewer real people fail, liveness keeps its steps, and two new anti-spoof signals are recorded
+without rejecting anyone yet.
+
+### Breaking
+
+- **Peer dependency:** `face-api.js` → `@vladmandic/human@^3.3.6`. Uninstall face-api.js and install Human.
+- **Models changed.** The package ships `blazeface`, `facemesh`, `antispoof`, `liveness` (Human) and
+  `face_recognition_model-*` (the same recognition weights as 2.x), ~10 MB instead of ~12 MB. Keep the
+  `angular.json` assets entry: it copies the new files. A host serving models from its own folder must
+  replace that folder's contents.
+- Human models are cached in IndexedDB. The recognition weights stay in Cache Storage `face-api-models-v1`,
+  so 2.x users do not download them again.
+- `NgxFaceIdConfig` has two new fields, `antispoof` (default `true`) and `flash` (default `false`). A host that builds the
+  whole config object itself (not through `provideNgxFaceId`) must add them.
+- The public API of `FaceIdService`, `LivenessService` and `NgxFaceLiveness` is unchanged otherwise;
+  `getDescriptor` now also accepts a canvas.
+- `allowedCommonJsDependencies: ["node-fetch"]` is no longer needed.
+
+### Verify: same thresholds, fewer real people rejected
+
+Human finds the face; the 2.x recognition network (ported to Human's TensorFlow.js, no face-api.js) makes
+the descriptor from the same crop face-api would use. Measured on LFW (7701 images, 8101 same-person and
+2 million different-person pairs), counting "no face found" as a rejection:
+
+| Threshold       | false match 2.x → 3.0 | real person rejected 2.x → 3.0 |
+| --------------- | --------------------- | ------------------------------ |
+| PASS < 0.45     | 0.0036% → 0.0029%     | 55% → 51%                      |
+| SHUBHALI < 0.52 | 0.041% → 0.044%       | 28% → 19%                      |
+| verify$ < 0.6   | 0.63% → 0.71%         | 16% → 4.6%                     |
+
+So 0.45 / 0.52 / 0.5 / 0.6 / 0.55 stay as they were (now also exported as `FACE_VERIFY_THRESHOLDS`). Most of the
+gain is detection: the 2.x detector found no face in 6.6% of LFW images, Human in 0.04%. Human's own
+recognition models (faceres, insightface, mobilefacenet) were measured too and rejected more real people at
+the same false-match rate, so they are not used. Scripts: `tools/calibrate`.
+
+### Liveness
+
+- Same steps and thresholds as 2.1: two random turns, look straight, hold still for 2 s, 3 frames.
+  The turn is measured on Human's 468-point mesh (nose tip and outer eye corners, as before).
+- Human's face box is larger than face-api's (median 1.27x wider, 1.29x taller, centred higher). It is
+  converted back before the oval checks (`toLegacyBox`), so "come closer" / "too close" trigger at the same
+  distance as in 2.x. Without that, a person at the right distance would have seen "Kamera juda yaqin".
+- Detection runs on the WebGL backend.
+- While the models load (first visit ~4 MB for liveness, then from IndexedDB) and the WebGL shaders warm up,
+  the oval shows "⏳ Tekshiruv tayyorlanmoqda NN% · Birinchi marta biroz vaqt oladi" and no step starts.
+  Before, the person saw "Yuzingizni oval ichiga joylashtiring" while nothing could happen yet. If loading
+  fails, the oval says so and offers "Qayta urinish" instead of retrying every frame.
+
+### New: anti-spoof signals (observation only)
+
+- **Anti-spoof and liveness models** run on each frame in the oval (`antispoof: true`). Their scores are
+  summarised per attempt.
+- **Screen colour flash**, off by default (`flash: true` turns it on): while the person holds still, the area around the oval turns
+  red, green and blue (random order, 0.6 s each, under 3 changes a second for photosensitivity). A live face
+  reflects the screen light and its colour follows; a face replayed on another screen barely changes. Phases
+  are compared pairwise, so slow camera white-balance drift cancels out. Adds about 0.2 s at most: the flash
+  (~1.8 s) mostly runs within the 2 s hold. It stays off until phone tests show it really separates a live
+  face from a replay: until then a person would see the colours change and gain nothing from it.
+- Results come in the new `livenessReport` output and `LivenessService.lastReport` (`LivenessReport`):
+  `real`, `live`, `flash`, `wrongTurns`, `durationMs`. **Nothing is rejected on them yet**: in testing the
+  anti-spoof model scored a photo fed straight into the camera stream as real (0.91). Store the report with
+  the frames; thresholds will be chosen from real devices and enabled in a later version.
+- `LivenessMetrics` (debug panel, `?debug=1`) also shows `yaw`, `real`, `live`, `flash` and the oval fill
+  ratio with its limits.
+
 ## 2.1.0
 
 Liveness is harder to pass with a photo or a replayed video, and no step needs anything but turning the head,

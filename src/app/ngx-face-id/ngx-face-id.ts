@@ -161,7 +161,7 @@ export class NgxFaceId {
   });
 
   constructor() {
-    // Start the model download (~12 MB, cached after the first visit) while the user picks a photo.
+    // Start the model download (~10 MB, cached after the first visit) while the user picks a photo.
     this.faceId.loadModels();
   }
 

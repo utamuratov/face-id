@@ -47,6 +47,38 @@ import { LivenessService } from '@utamuratov/ngx-face-id';
           </div>
         </div>
 
+        <p>
+          yaw: {{ num(m.yaw) }} · real: {{ num(m.real) }} · live: {{ num(m.live) }} · oval:
+          {{ num(m.fill) }} ({{ m.fillMin }}…{{ m.fillMax }})
+          @if (m.flash) {
+            · rang: {{ m.flash }}
+          }
+        </p>
+
+        @if (report(); as r) {
+          <div class="rounded-lg bg-white p-2 ring-1 ring-amber-200">
+            <p class="mb-1 font-sans font-semibold text-amber-900">
+              Hisobot (kuzatish, hech kimni rad etmaydi)
+            </p>
+            <p>
+              real: min {{ num(r.real?.min) }} · avg {{ num(r.real?.avg) }} ({{
+                r.real?.frames ?? 0
+              }}
+              kadr)
+            </p>
+            <p>live: min {{ num(r.live?.min) }} · avg {{ num(r.live?.avg) }}</p>
+            @if (r.flash; as f) {
+              <p>
+                rang: score {{ num(f.score) }} · yuz {{ num(f.amplitude) }} · fon
+                {{ num(f.backgroundAmplitude) }} · kadr {{ f.samplesPerPhase.join('/') }}
+              </p>
+            } @else {
+              <p>rang: o‘lchanmadi</p>
+            }
+            <p>{{ r.durationMs }} ms · xato burilish {{ r.wrongTurns }}</p>
+          </div>
+        }
+
         <button class="rounded-lg bg-amber-200 px-2 py-1 font-sans text-amber-900" (click)="copy()">
           {{ copied() ? 'Nusxalandi' : 'Qiymatlarni nusxalash' }}
         </button>
@@ -58,10 +90,11 @@ import { LivenessService } from '@utamuratov/ngx-face-id';
 export class LivenessDebug {
   private liveness = inject(LivenessService);
   protected m = computed(() => this.liveness.currentMetrics());
+  protected report = computed(() => this.liveness.lastReport());
   protected copied = signal(false);
 
-  protected num(v: number | null) {
-    return v === null ? '—' : v.toFixed(3);
+  protected num(v: number | null | undefined) {
+    return v === null || v === undefined ? '—' : v.toFixed(3);
   }
 
   protected bar(v: number | null, min: number, max: number) {
@@ -73,7 +106,9 @@ export class LivenessDebug {
     const m = this.m();
     if (!m) return;
     navigator.clipboard
-      ?.writeText(JSON.stringify({ ...m, userAgent: navigator.userAgent }, null, 2))
+      ?.writeText(
+        JSON.stringify({ ...m, report: this.report(), userAgent: navigator.userAgent }, null, 2),
+      )
       .then(() => {
         this.copied.set(true);
         setTimeout(() => this.copied.set(false), 1500);

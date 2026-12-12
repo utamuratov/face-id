@@ -1,0 +1,15 @@
+{
+  "name": "ngx-face-id-calibrate",
+  "private": true,
+  "description": "Measures FMR/FNMR of the verify thresholds on a face dataset (see README.md). Not part of the library.",
+  "scripts": {
+    "compare": "node compare.cjs v2=out/v2- v3=out/v3-"
+  },
+  "dependencies": {
+    "@tensorflow/tfjs": "4.22.0",
+    "@tensorflow/tfjs-backend-wasm": "4.22.0",
+    "@vladmandic/face-api": "1.7.15",
+    "@vladmandic/human": "3.3.6",
+    "jpeg-js": "^0.4.4"
+  }
+}

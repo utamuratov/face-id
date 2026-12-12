@@ -10,7 +10,8 @@ import {
   signal,
   OnDestroy,
 } from '@angular/core';
-import { LivenessService } from './liveness.service';
+import { HumanEngine } from './human-engine';
+import { LivenessReport, LivenessService } from './liveness.service';
 import { isPlatformBrowser } from '@angular/common';
 
 @Component({
@@ -24,10 +25,27 @@ import { isPlatformBrowser } from '@angular/common';
 
       <!-- Overlay -->
       <div class="overlay">
-        <div class="oval-mask" [style.borderColor]="ovalColor()"></div>
-        @let stepTxt = stepText();
-        @if (stepTxt) {
-          <p class="hint">{{ stepTxt }}</p>
+        <div
+          class="oval-mask"
+          [class.flashing]="!!flashColor()"
+          [style.borderColor]="ovalColor()"
+          [style.--flash-color]="flashColor()"
+        ></div>
+        @if (modelsError()) {
+          <div class="hint models-hint">
+            ⚠️ Tekshiruv yuklanmadi. Internetni tekshiring.
+            <button type="button" class="retry" (click)="loadModels()">Qayta urinish</button>
+          </div>
+        } @else if (!modelsLoaded()) {
+          <div class="hint models-hint">
+            ⏳ Tekshiruv tayyorlanmoqda{{ modelsPercent() }}
+            <small>Birinchi marta biroz vaqt oladi</small>
+          </div>
+        } @else {
+          @let stepTxt = stepText();
+          @if (stepTxt) {
+            <p class="hint">{{ stepTxt }}</p>
+          }
         }
 
         <!-- Challenge yo'nalish ko'rsatkichi -->
@@ -54,12 +72,26 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
   loadingResourses = signal(true);
   loadingMessage = signal('Kamera yuklanmoqda...');
   private liveness = inject(LivenessService);
+  private engine = inject(HumanEngine);
+
+  /** Human modellari tayyor: shungacha kadrlar tekshirilmaydi va "tayyorlanmoqda" ko'rinadi. */
+  modelsLoaded = this.engine.loaded;
+  modelsError = signal(false);
+  modelsPercent = computed(() => {
+    const p = this.engine.loadProgress();
+    return p ? ` ${Math.round(p * 100)}%` : '...';
+  });
 
   @ViewChild('video') videoRef!: ElementRef<HTMLVideoElement>;
   intervalId?: ReturnType<typeof setInterval>;
 
   private attemptsImages: Blob[] = [];
   capturedImages = output<Blob[]>();
+  /**
+   * Kuzatish hisoboti (anti-spoof ballari, rang chaqnatish): `capturedImages`dan oldin chiqadi.
+   * Hech kimni rad etmaydi; kadrlar bilan birga backend'ga saqlash uchun.
+   */
+  livenessReport = output<LivenessReport>();
   capturesImageSrc = signal<string | null>(null);
 
   async ngOnInit() {
@@ -70,6 +102,7 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
   currentStep = computed(() => this.liveness.currentStep());
   currentFaceInsideStatus = computed(() => this.liveness.currentFaceInsideStatus());
   currentChallenge = computed(() => this.liveness.currentChallenge());
+  flashColor = computed(() => this.liveness.currentFlashColor());
 
   ovalColor = computed(() => {
     const status = this.currentFaceInsideStatus();
@@ -154,15 +187,34 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
     }
   }
 
+  /**
+   * Modellarni kamera bilan parallel yuklaydi. Xato bo'lsa (masalan, internet uzilgan) xabar va
+   * "Qayta urinish" tugmasi chiqadi: kadrlar har 300 ms da qayta yuklashga urinmaydi.
+   */
+  loadModels() {
+    this.modelsError.set(false);
+    this.engine.load().catch((err) => {
+      console.error('Liveness models failed to load:', err);
+      this.modelsError.set(true);
+    });
+  }
+
   async start() {
     this.liveness.reset();
+    this.loadModels();
     await this.openCamera();
 
     this.busy = false;
+    // Rang chaqnatish detektsiyadan tezroq yangilanadi: rang almashishi va yuz rangi o'lchovi
+    // ~100 ms aniqlik bilan. HOLD dan tashqarida hech narsa qilmaydi.
+    this.flashIntervalId = setInterval(() => {
+      const video = this.videoRef?.nativeElement;
+      if (video) this.liveness.flashTick(video);
+    }, 100);
     this.intervalId = setInterval(async () => {
       // Detektsiya 300 ms dan uzoq cho'zilsa (ayniqsa telefonda), oldingi kadr tugamasdan
       // yangisi boshlanmaydi: parallel chaqiruvlar holatni aralashtirib, qadamlarni beqaror qilardi.
-      if (this.busy) return;
+      if (this.busy || !this.engine.loaded()) return;
       this.busy = true;
       try {
         const done = await this.liveness.process(this.videoRef.nativeElement);
@@ -178,6 +230,9 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
           if (done.done) {
             clearInterval(this.intervalId);
             this.intervalId = undefined;
+            this.stopFlashTimer();
+            const report = this.liveness.lastReport();
+            if (report) this.livenessReport.emit(report);
             this.sendToBackend(blob);
           }
         }
@@ -190,6 +245,14 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
   }
 
   private busy = false;
+  private flashIntervalId?: ReturnType<typeof setInterval>;
+
+  private stopFlashTimer() {
+    if (this.flashIntervalId) {
+      clearInterval(this.flashIntervalId);
+      this.flashIntervalId = undefined;
+    }
+  }
 
   async openCamera() {
     try {
@@ -242,6 +305,7 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
       clearInterval(this.intervalId);
       this.intervalId = undefined;
     }
+    this.stopFlashTimer();
 
     const video = this.videoRef?.nativeElement;
     if (video) {

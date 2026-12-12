@@ -1,19 +1,49 @@
-import { buildPlan, opposite, Pt, TurnTracker, turnOffset } from './liveness-checks';
+import {
+  buildPlan,
+  FaceKeypoints,
+  keypointsFromMesh,
+  MESH_EYE_OUTER_LEFT,
+  MESH_EYE_OUTER_RIGHT,
+  MESH_NOSE_TIP,
+  opposite,
+  toLegacyBox,
+  TurnTracker,
+  turnOffset,
+} from './liveness-checks';
 
 /**
- * Soxta 68 nuqtali yuz: ko'zlar tashqi burchaklari orasi 100.
+ * Soxta yuz: ko'zlar tashqi burchaklari orasi 100.
  * noseShift: burun siljishi, ko'zlar orasiga nisbatan.
  */
-function face(noseShift = 0): Pt[] {
-  const p: Pt[] = Array.from({ length: 68 }, () => ({ x: 150, y: 140 }));
-  p[36] = { x: 100, y: 100 };
-  p[45] = { x: 200, y: 100 };
-  p[30] = { x: 150 + noseShift * 100, y: 140 };
-  return p;
+function face(noseShift = 0): FaceKeypoints {
+  return {
+    leftEye: { x: 100, y: 100 },
+    rightEye: { x: 200, y: 100 },
+    nose: { x: 150 + noseShift * 100, y: 140 },
+  };
 }
 
 /** Tekis rasmni kameraga nisbatan egish/burish: bir o'q bo'yicha bir tekis siqish. */
-const squeeze = (p: Pt[], sx: number, sy: number) => p.map((q) => ({ x: q.x * sx, y: q.y * sy }));
+const squeeze = (k: FaceKeypoints, sx: number, sy: number): FaceKeypoints => {
+  const s = (p: { x: number; y: number }) => ({ x: p.x * sx, y: p.y * sy });
+  return { nose: s(k.nose), leftEye: s(k.leftEye), rightEye: s(k.rightEye) };
+};
+
+describe('keypointsFromMesh', () => {
+  it('takes the nose tip and outer eye corners from the 468-point mesh', () => {
+    const mesh = Array.from({ length: 468 }, () => [0, 0, 0]);
+    mesh[MESH_NOSE_TIP] = [150, 140, -10];
+    mesh[MESH_EYE_OUTER_LEFT] = [100, 100, 0];
+    mesh[MESH_EYE_OUTER_RIGHT] = [200, 100, 0];
+
+    expect(keypointsFromMesh(mesh)).toEqual(face(0));
+  });
+
+  it('returns null for a missing or short mesh', () => {
+    expect(keypointsFromMesh(undefined)).toBeNull();
+    expect(keypointsFromMesh([[1, 2]])).toBeNull();
+  });
+});
 
 /** Takrorlanadigan "tasodifiy" sonlar (testlar har safar bir xil). */
 function seeded(seed: number) {
@@ -27,6 +57,11 @@ describe('turnOffset', () => {
   it('is positive for LEFT and negative for RIGHT', () => {
     expect(turnOffset(face(0.2))!).toBeCloseTo(0.2);
     expect(turnOffset(face(-0.2))!).toBeCloseTo(-0.2);
+  });
+
+  it('is null without keypoints or with collapsed eyes', () => {
+    expect(turnOffset(null)).toBeNull();
+    expect(turnOffset({ ...face(), rightEye: { x: 100.5, y: 100 } })).toBeNull();
   });
 
   it('does not change when a flat photo is rotated, tilted or moved closer', () => {
@@ -140,5 +175,36 @@ describe('buildPlan', () => {
   it('opposite flips the direction', () => {
     expect(opposite('LEFT')).toBe('RIGHT');
     expect(opposite('RIGHT')).toBe('LEFT');
+  });
+});
+
+describe('toLegacyBox', () => {
+  it('shrinks the Human box to the face-api box the oval thresholds were tuned on', () => {
+    // A Human box 1.268x wider and 1.289x taller than face-api's, centred 6.7% higher
+    const legacy = { x: 100, y: 100, width: 200, height: 220 };
+    const human = {
+      width: legacy.width * 1.268,
+      height: legacy.height * 1.289,
+      cx: legacy.x + legacy.width / 2 + 0.003 * legacy.width,
+      cy: legacy.y + legacy.height / 2 - 0.067 * legacy.height,
+    };
+    const b = toLegacyBox({
+      x: human.cx - human.width / 2,
+      y: human.cy - human.height / 2,
+      width: human.width,
+      height: human.height,
+    });
+
+    expect(b.x).toBeCloseTo(legacy.x);
+    expect(b.y).toBeCloseTo(legacy.y);
+    expect(b.width).toBeCloseTo(legacy.width);
+    expect(b.height).toBeCloseTo(legacy.height);
+  });
+
+  it('keeps the oval fill ratio of a face at the right distance below "too close"', () => {
+    // Median Human box area is 1.64x face-api's: a face at fill 0.8 would read 1.31 > 1.1 unconverted
+    const b = toLegacyBox({ x: 0, y: 0, width: 1.268, height: 1.289 });
+
+    expect(b.width * b.height).toBeCloseTo(1);
   });
 });
