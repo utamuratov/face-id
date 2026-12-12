@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.0 (unreleased)
+## 2.1.0
 
 Liveness is harder to pass with a photo or a replayed video, and no step needs anything but turning the head,
 so everyone can pass it, including people who cannot blink on request.
