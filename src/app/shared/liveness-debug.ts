@@ -3,8 +3,8 @@ import { LivenessService } from '@utamuratov/ngx-face-id';
 
 /**
  * Calibration panel for the liveness thresholds, shown with ?debug=1.
- * Run a few real attempts on each phone and note "eng past" for a blink: if real blinks
- * stay above the close line, the blink threshold is too strict for that device.
+ * The blue mark is the head; the red lines are the turn thresholds. If a natural turn on some
+ * device does not reach a red line, the turn threshold is too strict there.
  */
 @Component({
   selector: 'app-liveness-debug',
@@ -19,41 +19,12 @@ import { LivenessService } from '@utamuratov/ngx-face-id';
 
         <div>
           <div class="mb-1 flex justify-between">
-            <span>ko‘z: {{ pct(m.eyeRatio) }} {{ m.eyesClosed ? '(yopiq)' : '' }}</span>
-            <span>eng past: {{ pct(m.minEyeRatio) }} · ko‘z qisish: {{ m.blinks }}</span>
-          </div>
-          <!-- 0.4 … 1.2 of the open level; lines at the close and reopen thresholds -->
-          <div class="relative h-3 rounded bg-white ring-1 ring-amber-200">
-            <div
-              class="absolute inset-y-0 left-0 rounded"
-              [class]="m.eyesClosed ? 'bg-rose-400' : 'bg-emerald-400'"
-              [style.width.%]="bar(m.eyeRatio, 0.4, 1.2)"
-            ></div>
-            <div
-              class="absolute inset-y-0 w-px bg-rose-600"
-              [style.left.%]="bar(m.blinkCloseRatio, 0.4, 1.2)"
-            ></div>
-            <div
-              class="absolute inset-y-0 w-px bg-slate-500"
-              [style.left.%]="bar(m.blinkReopenRatio, 0.4, 1.2)"
-            ></div>
-            @if (m.minEyeRatio !== null) {
-              <div
-                class="absolute -inset-y-0.5 w-0.5 bg-blue-600"
-                [style.left.%]="bar(m.minEyeRatio, 0.4, 1.2)"
-              ></div>
-            }
-          </div>
-          <p class="mt-1 text-amber-800">
-            qizil chiziq: yopiq ({{ pct(m.blinkCloseRatio) }}), kulrang: ochildi ({{
-              pct(m.blinkReopenRatio)
-            }}), ko‘k: eng past
-          </p>
-        </div>
-
-        <div>
-          <div class="mb-1 flex justify-between">
-            <span>burilish: {{ num(m.turnOffset) }}</span>
+            <span>
+              burilish: {{ num(m.turnOffset) }}
+              @if (m.awaitingCenter) {
+                <span class="text-amber-700">(to‘g‘ri qarash kutilmoqda)</span>
+              }
+            </span>
             <span>xato burilish: {{ m.wrongTurns }}</span>
           </div>
           <!-- -0.4 … 0.4; mirrored so it moves the same way as the face on screen -->
@@ -88,10 +59,6 @@ export class LivenessDebug {
   private liveness = inject(LivenessService);
   protected m = computed(() => this.liveness.currentMetrics());
   protected copied = signal(false);
-
-  protected pct(v: number | null) {
-    return v === null ? '—' : `${Math.round(v * 100)}%`;
-  }
 
   protected num(v: number | null) {
     return v === null ? '—' : v.toFixed(3);

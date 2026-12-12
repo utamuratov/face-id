@@ -2,32 +2,31 @@
 
 ## 2.1.0 (unreleased)
 
-Liveness is harder to pass with a photo or a replayed video. A real person does the same amount of work as before:
-two head turns, one blink, then holds still for 2 seconds.
+Liveness is harder to pass with a photo or a replayed video, and no step needs anything but turning the head,
+so everyone can pass it, including people who cannot blink on request.
 
-- **Blink is a real blink.** 2.0.x counted any frame-to-frame change in eye shape as a blink, so landmark jitter
-  on a still photo passed this step in about a second. Now the eyes must close by at least 20% of their own open
-  level and open again. Eye opening is measured against the eyes-to-mouth distance instead of the eye width, so
-  tilting a photo back no longer looks like a blink.
-- **Faster frames during the blink step** (as fast as detection allows, instead of every 300 ms), so short blinks
-  are not missed. Other steps still run every 300 ms. Face-lost and outside-oval resets are now timed as well as
-  counted, so the faster frames do not make them trigger sooner.
-- **Random sequence per attempt:** two turns and one blink in random order and directions (8 variants), replacing
-  the fixed "turn → blink → move head" order. When two turns come one after another they go opposite ways, so the
-  arrow visibly changes.
-- A turn counts only if it starts after the prompt appears: a head still turned from the previous step does not
-  pass the next one.
-- Turning clearly the wrong way (2 frames in a row) counts as a mistake. A one-frame slip does not. After 3 mistakes
-  the attempt restarts with a new sequence; a video swinging left and right keeps making them.
-- HOLD now checks that the person looks straight and stays still. If they turn or move, only the 2-second timer
+- **Three turns in random directions** (8 variants per attempt) instead of "turn → blink → move head".
+  The blink step was dropped: it was fake in 2.0.x (any landmark jitter counted, so a still photo passed it),
+  and a real blink check was unreliable with face-api.js landmarks and not possible for everyone.
+- A flat photo cannot pass a turn: rotating or tilting it does not move the nose relative to the eyes.
+- A turn counts only if it starts after the face was seen looking straight. After a turn, the oval shows
+  "🙂 Kameraga to'g'ri qarang" until the person looks straight again, then the next arrow. So two turns the same
+  way in a row are still visibly two steps, and a head still turned from the last step does not pass the next.
+- Turning clearly the wrong way (2 frames in a row) counts as a mistake and asks to look straight again; a
+  one-frame slip does not. After 3 mistakes the attempt restarts with a new sequence. A video swinging left and
+  right keeps making them.
+- If a turn is not done in 5 seconds, the other direction is offered (it was a random one), since turning one way
+  can be harder for some people or camera positions.
+- HOLD checks that the person looks straight and stays still. If they turn or move, only the 2-second timer
   restarts, not the attempt.
-- New `LivenessService.currentMetrics` signal (`LivenessMetrics`): per-frame eye openness, blink baseline, deepest
-  blink, turn offset, wrong turns and detection time, for tuning thresholds on real devices. The demo shows it under
-  the camera with `?debug=1`. For observation only: its shape may change in a minor version.
-- The `HEAD` step is no longer used; it stays in `LivenessStep` (deprecated) so existing code still compiles.
-- Removed unused anti-spoofing fields.
+- New `LivenessService.currentMetrics` signal (`LivenessMetrics`): per-frame turn offset, thresholds, plan,
+  wrong turns and detection time, for tuning on real devices. The demo shows it under the camera with
+  `?debug=1`. For observation only: its shape may change in a minor version.
+- `BLINK` and `HEAD` steps are no longer used; they stay in `LivenessStep` (deprecated) so existing code still
+  compiles. Removed unused anti-spoofing fields.
 
-Still client-side only: a virtual camera or edited JavaScript can bypass it. See README "Xavfsizlik".
+Still client-side only: a virtual camera, edited JavaScript or a video made for this sequence can bypass it.
+See README "Xavfsizlik".
 
 ## 2.0.4
 
