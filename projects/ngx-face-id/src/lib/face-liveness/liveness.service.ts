@@ -1,7 +1,36 @@
 import { isMobile } from '../utils/is-mobile';
-import { computed, Injectable, signal, WritableSignal } from '@angular/core';
-import * as faceapi from 'face-api.js';
-import { buildPlan, opposite, Pt, TurnDirection, TurnTracker, turnOffset } from './liveness-checks';
+import { computed, inject, Injectable, signal, WritableSignal } from '@angular/core';
+import { NGX_FACE_ID_CONFIG } from '@utamuratov/ngx-face-id/config';
+import type { FaceResult } from '@vladmandic/human';
+import { HumanEngine } from './human-engine';
+import {
+  buildPlan,
+  eyeDistance,
+  FaceKeypoints,
+  keypointsFromMesh,
+  opposite,
+  Pt,
+  TurnDirection,
+  toLegacyBox,
+  TurnTracker,
+  turnOffset,
+} from './liveness-checks';
+import {
+  buildFlashPlan,
+  DEFAULT_FLASH_TIMING,
+  FLASH_COLORS,
+  FlashColor,
+  FlashReport,
+  FlashSample,
+  faceSkinRect,
+  flashPhaseAt,
+  Rect,
+  regionMeans,
+  Rgb,
+  ScoreSummary,
+  scoreFlash,
+  summarizeScores,
+} from './liveness-signals';
 
 type Step =
   | 'START'
@@ -36,10 +65,46 @@ export interface LivenessMetrics {
   /** Yuz to'g'ri holatga qaytishi kutilmoqda ("Kameraga to'g'ri qarang"). */
   awaitingCenter: boolean;
   wrongTurns: number;
+  /** Human'ning bosh burilish burchagi (radian): turnOffset bilan solishtirish uchun. */
+  yaw: number | null;
+  /** Anti-spoof model bali shu kadrda (0..1, 1 = haqiqiy yuz); o'chirilgan bo'lsa null. */
+  real: number | null;
+  /** Liveness model bali shu kadrda (0..1, 1 = tirik); o'chirilgan bo'lsa null. */
+  live: number | null;
+  /** Rang chaqnatish: joriy rang yoki null. */
+  flash: FlashColor | null;
+  /**
+   * Yuz qutisi maydonining oval maydoniga nisbati; chegaralar fillMin (yaqinroq turing) va
+   * fillMax (juda yaqin). Yuz oval ichida bo'lmasa null.
+   */
+  fill: number | null;
+  fillMin: number;
+  fillMax: number;
+}
+
+/**
+ * Urinish oxiridagi kuzatish hisoboti: `capturedImages` bilan birga chiqadi.
+ * Hozircha hech narsani rad etmaydi; ballarni backend'ga kadrlar bilan birga saqlab, chegarani
+ * real ma'lumot bilan tanlash uchun. Shakli minor versiyada kengayishi mumkin.
+ */
+export interface LivenessReport {
+  /** Anti-spoof model (Human `real`): oval ichidagi kadrlar bo'yicha. O'chirilgan bo'lsa null. */
+  real: ScoreSummary | null;
+  /** Liveness model (Human `live`): oval ichidagi kadrlar bo'yicha. O'chirilgan bo'lsa null. */
+  live: ScoreSummary | null;
+  /** Rang chaqnatish natijasi; o'chirilgan yoki o'lchanmagan bo'lsa null. */
+  flash: FlashReport | null;
+  /** Shu urinishdagi teskari burilishlar. */
+  wrongTurns: number;
+  /** Shu urinish boshidan DONE gacha, ms. */
+  durationMs: number;
 }
 
 @Injectable({ providedIn: 'root' })
 export class LivenessService {
+  private config = inject(NGX_FACE_ID_CONFIG);
+  private engine = inject(HumanEngine);
+
   private step = signal<Step>('START');
   private faceInsideStatus = signal<FaceInside>('OUTSIDE_OVAL');
   currentStep = computed(() => this.step());
@@ -55,6 +120,28 @@ export class LivenessService {
   private metrics = signal<LivenessMetrics | null>(null);
   /** Debug/sozlash uchun o'lchovlar: {@link LivenessMetrics}. */
   currentMetrics = computed(() => this.metrics());
+
+  /**
+   * HOLD paytida ekranda ko'rsatiladigan chaqnatish rangi (CSS rgb), yo'q bo'lsa null.
+   * Komponent oval tashqarisini shu rangga bo'yaydi.
+   */
+  private flashRgb = signal<string | null>(null);
+  currentFlashColor = computed(() => this.flashRgb());
+
+  private report = signal<LivenessReport | null>(null);
+  /** Oxirgi muvaffaqiyatli urinish hisoboti: {@link LivenessReport}. */
+  lastReport = computed(() => this.report());
+
+  // Anti-spoof ballari va rang chaqnatish (shu urinish uchun)
+  private realScores: number[] = [];
+  private liveScores: number[] = [];
+  private attemptStart?: number;
+  private flashPlan: FlashColor[] = [];
+  private flashStart?: number;
+  private flashSamples: FlashSample[] = [];
+  private flashDone = false;
+  private lastFaceBox?: Rect;
+  private lastFill: number | null = null;
 
   // Urinish rejasi: tasodifiy burilishlar ketma-ketligi (buildPlan)
   private plan: TurnDirection[] = [];
@@ -91,15 +178,18 @@ export class LivenessService {
   // siljisa, 2 soniya qaytadan sanaladi (butun urinish emas). Tabiiy tebranishga yetarli.
   private readonly HOLD_MAX_DRIFT = 0.35;
 
+  // Yuz qutisi / oval maydoni: shundan kichik bo'lsa "yaqinroq turing", kattasi "juda yaqin"
+  private readonly FILL_MIN = 0.42;
+  private readonly FILL_MAX = 1.1;
+
+  // Rang o'lchash uchun kadr shu kenglikka kichraytiriladi: o'rtacha rang uchun yetarli va tez.
+  private readonly FLASH_SAMPLE_WIDTH = 160;
+
   private readonly turn = new TurnTracker(this.TURN_RATIO_LEFT, this.TURN_RATIO_RIGHT);
 
   // Har kadrda qayta yaratilmaydi
-  private readonly frameCanvas =
+  private readonly sampleCanvas =
     typeof document !== 'undefined' ? document.createElement('canvas') : undefined;
-  private readonly detectorOptions = {
-    mobile: new faceapi.TinyFaceDetectorOptions({ inputSize: 224, scoreThreshold: 0.4 }),
-    desktop: new faceapi.TinyFaceDetectorOptions({ inputSize: 416, scoreThreshold: 0.4 }),
-  };
 
   reset() {
     this.updateFacInsideWithDelay('OUTSIDE_OVAL', 0);
@@ -109,6 +199,8 @@ export class LivenessService {
     this.outsideCount = 0;
     this.challengeDirection.set(null);
     this.metrics.set(null);
+    this.report.set(null);
+    this.lastFaceBox = undefined;
   }
 
   /**
@@ -122,6 +214,18 @@ export class LivenessService {
     this.holdStart = undefined;
     this.holdAnchor = undefined;
     this.challengeStartTime = undefined;
+    this.realScores = [];
+    this.liveScores = [];
+    this.attemptStart = undefined;
+    this.stopFlash();
+  }
+
+  private stopFlash() {
+    this.flashPlan = [];
+    this.flashStart = undefined;
+    this.flashSamples = [];
+    this.flashDone = false;
+    this.flashRgb.set(null);
   }
 
   /** Urinishni boshidan (yangi tasodifiy topshiriqlar bilan) boshlash. */
@@ -130,6 +234,8 @@ export class LivenessService {
       this.updateStepWithDelay('START');
     }
     this.challengeDirection.set(null);
+    // Chaqnatish to'xtaydi: START da urinish yangidan boshlanadi
+    this.stopFlash();
   }
 
   /**
@@ -157,14 +263,21 @@ export class LivenessService {
     this.holdStart = undefined;
     this.holdAnchor = undefined;
     this.updateStepWithDelay('HOLD');
+    if (this.config.flash) {
+      this.flashPlan = buildFlashPlan();
+      this.flashSamples = [];
+      this.flashDone = false;
+      // Rang HOLD ekranga chiqqanda (flashTick birinchi chaqirilganda) boshlanadi
+      this.flashStart = undefined;
+    }
   }
 
   /**
    * Burilish topshirig'ini tekshirish.
    * true: topshiriq bajarildi.
    */
-  private checkTurn(lm: faceapi.FaceLandmarks68): boolean {
-    const offset = turnOffset(lm.positions);
+  private checkTurn(k: FaceKeypoints | null): boolean {
+    const offset = turnOffset(k);
     if (offset === null) return false;
 
     const result = this.turn.update(offset, this.plan[this.planIndex]);
@@ -200,16 +313,24 @@ export class LivenessService {
     return false;
   }
 
-  private publishMetrics(lm: faceapi.FaceLandmarks68 | undefined, detectMs: number) {
+  private publishMetrics(face: FaceResult | undefined, detectMs: number) {
+    const flashIndex = this.flashPhaseIndex(Date.now());
     this.metrics.set({
       step: this.targetStep,
       plan: this.plan.map((d, i) => (i === this.planIndex ? `[${d}]` : d)).join(', '),
       detectMs: Math.round(detectMs),
-      turnOffset: lm ? turnOffset(lm.positions) : null,
+      turnOffset: turnOffset(keypointsFromMesh(face?.mesh)),
       turnLeft: this.TURN_RATIO_LEFT,
       turnRight: this.TURN_RATIO_RIGHT,
       awaitingCenter: this.targetStep === 'CHALLENGE' && this.turn.awaitingCenter,
       wrongTurns: this.wrongTurns,
+      yaw: face?.rotation?.angle.yaw ?? null,
+      real: face?.real ?? null,
+      live: face?.live ?? null,
+      flash: flashIndex === null ? null : this.flashPlan[flashIndex],
+      fill: face ? this.lastFill : null,
+      fillMin: this.FILL_MIN,
+      fillMax: this.FILL_MAX,
     });
   }
 
@@ -217,14 +338,17 @@ export class LivenessService {
    * HOLD: to'g'ri qarab, qimirlamay 2 soniya turish. Odam burilsa yoki ko'p siljisa,
    * faqat taymer qaytadan boshlanadi. true: 2 soniya to'ldi.
    */
-  private checkHold(lm: faceapi.FaceLandmarks68): boolean {
+  private checkHold(k: FaceKeypoints | null): boolean {
     const now = Date.now();
-    const p = lm.positions;
-    const nose = p[30];
-    const eyeDist = Math.abs(p[45].x - p[36].x);
-    const offset = turnOffset(p);
+    const offset = turnOffset(k);
+    if (!k || offset === null) {
+      this.holdStart = undefined;
+      return false;
+    }
+    const nose = k.nose;
+    const eyeDist = eyeDistance(k);
 
-    const turned = offset === null || this.turn.isTurned(offset);
+    const turned = this.turn.isTurned(offset);
     const drifted =
       !this.holdAnchor ||
       Math.hypot(nose.x - this.holdAnchor.x, nose.y - this.holdAnchor.y) >
@@ -240,7 +364,7 @@ export class LivenessService {
 
   // ---------- OVAL VA YUZ TEKSHIRUVI ----------
 
-  private isFaceInsideOval(box: faceapi.Box, video: HTMLVideoElement): boolean {
+  private isFaceInsideOval(box: Rect, video: HTMLVideoElement): boolean {
     const vw = video.videoWidth;
     const vh = video.videoHeight;
 
@@ -263,6 +387,7 @@ export class LivenessService {
       (p) => Math.pow((p.x - cx) / rx, 2) + Math.pow((p.y - cy) / ry, 2) <= 1.2,
     );
 
+    this.lastFill = null;
     if (!inside) {
       this.outsideCount++;
       if (this.outsideCount >= this.MAX_OUTSIDE_FRAMES) {
@@ -276,13 +401,14 @@ export class LivenessService {
     const faceArea = box.width * box.height;
     const ovalArea = Math.PI * rx * ry;
     const fillRatio = faceArea / ovalArea;
+    this.lastFill = fillRatio;
 
-    if (fillRatio < 0.42) {
+    if (fillRatio < this.FILL_MIN) {
       this.updateFacInsideWithDelay('COME_CLOSE');
       return false;
     }
 
-    if (fillRatio > 1.1) {
+    if (fillRatio > this.FILL_MAX) {
       this.updateFacInsideWithDelay('VERY_CLOSE');
       return false;
     }
@@ -296,37 +422,30 @@ export class LivenessService {
   async process(
     video: HTMLVideoElement,
   ): Promise<{ done: boolean; capture: boolean; reset?: boolean }> {
-    const canvas = this.frameCanvas;
     // Kamera hali kadr bermayotgan bo'lsa (0x0) detektor xato beradi
-    if (!canvas || !video.videoWidth || !video.videoHeight) {
+    if (!video.videoWidth || !video.videoHeight) {
       return { done: false, capture: false };
     }
-    if (canvas.width !== video.videoWidth) canvas.width = video.videoWidth;
-    if (canvas.height !== video.videoHeight) canvas.height = video.videoHeight;
-
-    const ctx = canvas.getContext('2d')!;
-    ctx.drawImage(video, 0, 0);
-
-    const tinyOptions = isMobile() ? this.detectorOptions.mobile : this.detectorOptions.desktop;
 
     const detectStart = performance.now();
-    const result = await faceapi.detectSingleFace(canvas, tinyOptions).withFaceLandmarks();
+    const face = await this.engine.detect(video, { antispoof: this.config.antispoof });
     const detectMs = performance.now() - detectStart;
     try {
-      return this.processResult(result, video);
+      return this.processResult(face, video);
     } finally {
       // Qaror qabul qilingandan keyin: shu kadrdagi holatni ko'rsatadi
-      this.publishMetrics(result?.landmarks, detectMs);
+      this.publishMetrics(face, detectMs);
     }
   }
 
   private processResult(
-    result: faceapi.WithFaceLandmarks<{ detection: faceapi.FaceDetection }> | undefined,
+    face: FaceResult | undefined,
     video: HTMLVideoElement,
   ): { done: boolean; capture: boolean; reset?: boolean } {
     // Yuz topilmasa
-    if (!result) {
+    if (!face) {
       this.missCount++;
+      this.lastFaceBox = undefined;
 
       if (this.missCount > this.MAX_ATTEMPTS_FACE_UNSTABLE) {
         this.updateFacInsideWithDelay('FACE_UNSTABLE');
@@ -337,9 +456,13 @@ export class LivenessService {
     }
 
     this.missCount = 0;
+    const [x, y, width, height] = face.box;
+    // Oval chegaralari 2.x dagi face-api qutisiga sozlangan: Human qutisi o'sha o'lchamga keltiriladi
+    const box: Rect = toLegacyBox({ x, y, width, height });
+    this.lastFaceBox = box;
 
     // ✅ Oval ichida ekanligini tekshirish
-    const insideOval = this.isFaceInsideOval(result.detection.box, video);
+    const insideOval = this.isFaceInsideOval(box, video);
     if (!insideOval) {
       return { done: false, capture: false };
     }
@@ -351,14 +474,21 @@ export class LivenessService {
       return { done: false, capture: false };
     }
 
-    const lm = result.landmarks;
+    const k = keypointsFromMesh(face.mesh);
     const step = this.step();
+
+    // Anti-spoof ballari: urinish davomida oval ichidagi har kadr (faqat kuzatish uchun)
+    if (step === 'CHALLENGE' || step === 'HOLD') {
+      if (face.real !== undefined) this.realScores.push(face.real);
+      if (face.live !== undefined) this.liveScores.push(face.live);
+    }
 
     // ✅ Step bo'yicha jarayon
     if (step === 'START') {
       this.resetAttempt();
+      this.attemptStart = Date.now();
       this.plan = buildPlan(this.TURNS_PER_ATTEMPT);
-      const offset = turnOffset(lm.positions);
+      const offset = turnOffset(k);
       this.enterTurn(offset !== null && !this.turn.isTurned(offset));
       return { done: false, capture: true, reset: true };
     }
@@ -369,7 +499,7 @@ export class LivenessService {
         this.restartAttempt();
         return { done: false, capture: false };
       }
-      if (this.checkTurn(lm)) {
+      if (this.checkTurn(k)) {
         // Kadrlar: boshlanishda (to'g'ri), birinchi burilishda va oxirida (to'g'ri) jami 3 ta.
         // Verify eng o'xshash kadrni oladi, burilgan yuz deyarli tanlanmaydi va har kadr
         // telefonda verify vaqtini oshiradi. Bitta burilgan kadr backend'da shubhali holatni
@@ -381,12 +511,83 @@ export class LivenessService {
       return { done: false, capture: false };
     }
 
-    if (step === 'HOLD' && this.checkHold(lm)) {
-      this.updateStepWithDelay('DONE', 0);
-      return { done: true, capture: true };
+    if (step === 'HOLD') {
+      const held = this.checkHold(k);
+      // Rang chaqnatish tugashini ham kutamiz (u ~1.8 soniya, HOLD 2 soniya: odatda oldin tugaydi)
+      const flashFinished = !this.config.flash || this.flashDone;
+      if (held && flashFinished) {
+        this.finishAttempt();
+        return { done: true, capture: true };
+      }
     }
 
     return { done: false, capture: false };
+  }
+
+  private finishAttempt() {
+    this.report.set({
+      real: this.config.antispoof ? summarizeScores(this.realScores) : null,
+      live: this.config.antispoof ? summarizeScores(this.liveScores) : null,
+      flash: this.config.flash ? scoreFlash(this.flashPlan, this.flashSamples) : null,
+      wrongTurns: this.wrongTurns,
+      durationMs: this.attemptStart ? Date.now() - this.attemptStart : 0,
+    });
+    this.flashRgb.set(null);
+    this.updateStepWithDelay('DONE', 0);
+  }
+
+  // ---------- RANG CHAQNATISH ----------
+
+  private flashPhaseIndex(now: number): number | null {
+    if (this.flashStart === undefined || this.flashDone) return null;
+    return flashPhaseAt(now - this.flashStart, this.flashPlan.length)?.index ?? null;
+  }
+
+  /**
+   * HOLD paytida tez-tez (~100 ms) chaqiriladi: ekran rangini almashtiradi va yuz rangini o'lchaydi.
+   * Detektsiyadan mustaqil: o'rtacha rang uchun model kerak emas, oxirgi topilgan yuz qutisi yetarli.
+   */
+  flashTick(video: HTMLVideoElement, now = Date.now()) {
+    if (!this.config.flash || this.step() !== 'HOLD' || this.stepTimeout) return;
+    if (!this.flashPlan.length || this.flashDone) return;
+
+    this.flashStart ??= now;
+    const phase = flashPhaseAt(now - this.flashStart, this.flashPlan.length, DEFAULT_FLASH_TIMING);
+    if (!phase) {
+      this.flashDone = true;
+      this.flashRgb.set(null);
+      return;
+    }
+    const [r, g, b] = FLASH_COLORS[this.flashPlan[phase.index]];
+    this.flashRgb.set(`rgb(${r}, ${g}, ${b})`);
+
+    if (phase.measure && this.lastFaceBox) {
+      const sample = this.sampleColors(video, this.lastFaceBox);
+      if (sample) this.flashSamples.push({ phase: phase.index, ...sample });
+    }
+  }
+
+  private sampleColors(video: HTMLVideoElement, box: Rect): { face: Rgb; background: Rgb } | null {
+    const canvas = this.sampleCanvas;
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    if (!canvas || !vw || !vh) return null;
+    const scale = this.FLASH_SAMPLE_WIDTH / vw;
+    const w = Math.round(vw * scale);
+    const h = Math.round(vh * scale);
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, w, h);
+    const skin = faceSkinRect(box);
+    const means = regionMeans(ctx.getImageData(0, 0, w, h).data, w, h, {
+      x: skin.x * scale,
+      y: skin.y * scale,
+      width: skin.width * scale,
+      height: skin.height * scale,
+    });
+    return means.inside && means.outside ? { face: means.inside, background: means.outside } : null;
   }
 
   // ---------- KECHIKTIRILGAN (DEBOUNCE) HOLAT ALMASHISHI ----------

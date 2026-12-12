@@ -62,7 +62,14 @@
   border: 4px dashed #65a0f8;
   background: transparent;
   box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.6);
-  transition: border-color 0.3s ease;
+  transition:
+    border-color 0.3s ease,
+    box-shadow 0.12s linear;
+
+  // Rang chaqnatish (HOLD): oval tashqarisi ekran rangi bilan yoritiladi, yuz ko'rinib turadi
+  &.flashing {
+    box-shadow: 0 0 0 9999px var(--flash-color);
+  }
 }
 
 .hint {
@@ -77,6 +84,30 @@
   background-color: rgba(0, 0, 0, 0.479);
   padding: 2px 4px;
   border-radius: 5px;
+}
+
+// Modellar yuklanayotganda / yuklanmaganda
+.models-hint {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+
+  small {
+    font-size: 14px;
+    opacity: 0.85;
+  }
+
+  .retry {
+    pointer-events: auto; // .overlay bosishni o'tkazib yuboradi, tugma esa bosilishi kerak
+    font-size: 16px;
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: #fff;
+    color: #1d4ed8;
+    cursor: pointer;
+  }
 }
 
 // Challenge indicator (yangi qo'shilgan)

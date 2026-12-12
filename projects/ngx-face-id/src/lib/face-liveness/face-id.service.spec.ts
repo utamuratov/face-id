@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { NGX_FACE_ID_CONFIG, provideNgxFaceId } from '@utamuratov/ngx-face-id/config';
+import { firstValueFrom } from 'rxjs';
 import { FaceIdService } from './face-id.service';
 
 /**
@@ -56,6 +57,44 @@ describe('FaceIdService.evaluate', () => {
     expect(result.avgDistance).toBeCloseTo(0.45);
     expect(result.similarity).toBe(25);
     expect(result.details).toEqual({ distances: [0.3, 0.6], similarities: [50, 0] });
+  });
+});
+
+/** Two photos: exactly the same thresholds as verifyMultiple$. Only PASS grants access. */
+describe('FaceIdService.verify$', () => {
+  let service: FaceIdService;
+  const img = {} as HTMLImageElement;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({});
+    service = TestBed.inject(FaceIdService);
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  const verifyAt = (distance: number) => {
+    vi.spyOn(service, 'compareFaces').mockResolvedValue(distance);
+    return firstValueFrom(service.verify$(img, img));
+  };
+
+  it('passes under 0.45', async () => {
+    expect(await verifyAt(0.449)).toEqual({ distance: 0.449, similarity: 25, status: 'PASS' });
+  });
+
+  it('is doubtful from 0.45 up to 0.52', async () => {
+    expect((await verifyAt(0.45)).status).toBe('SHUBHALI');
+    expect((await verifyAt(0.519)).status).toBe('SHUBHALI');
+  });
+
+  it('fails from 0.52', async () => {
+    expect((await verifyAt(0.52)).status).toBe('FAIL');
+    expect((await verifyAt(0.55)).status).toBe('FAIL');
+  });
+
+  it('decides like evaluate on a single frame', () => {
+    for (const d of [0.3, 0.449, 0.45, 0.5, 0.519, 0.52, 0.7]) {
+      expect(service.statusFor(d)).toBe(service.evaluate([d]).status);
+    }
   });
 });
 

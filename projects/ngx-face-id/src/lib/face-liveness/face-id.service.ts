@@ -1,9 +1,32 @@
 import { inject, Injectable, signal } from '@angular/core';
 import { NGX_FACE_ID_CONFIG } from '@utamuratov/ngx-face-id/config';
-import * as faceapi from 'face-api.js';
 import { defer, Observable } from 'rxjs';
+import { alignedFaceRect, FaceRecognitionNet } from './face-recognition-net';
+import { euclideanDistance, HumanEngine } from './human-engine';
 
 export type FaceVerifyStatus = 'PASS' | 'SHUBHALI' | 'FAIL';
+
+/**
+ * Qaror chegaralari: 128 o'lchamli descriptor'lar orasidagi euclidean masofa. verifyMultiple$ uchun
+ * 2.x dagi bilan bir xil; verify$ 3.0 dan boshlab ham shularni ishlatadi (2.x da 0.5 / 0.6 edi).
+ * 3.0 da yuzni Human topadi, shuning uchun ular LFW'da qayta o'lchandi: shu chegaralarda begona
+ * odamni o'tkazib yuborish (FMR) 2.x darajasida qoldi, haqiqiy odamni rad etish (FNMR) esa
+ * kamaydi. Batafsil: README "Natija".
+ * O'zgartirish tekshiruvdan kim o'tishini o'zgartiradi: faqat major versiyada.
+ */
+export const FACE_VERIFY_THRESHOLDS = {
+  /**
+   * Shundan kichik bo'lsa PASS: verify$ da ikki rasm orasidagi masofa, verifyMultiple$ da eng
+   * yaqin kadr. Faqat PASS kirishga ruxsat beradi.
+   */
+  pass: 0.45,
+  /** Shundan kichik bo'lsa SHUBHALI (xabar sifatida), aks holda FAIL. */
+  doubt: 0.52,
+  /** Shundan uzoq kadrlarning eng yomoni veryStrangeFaceOrderIndex bo'ladi. */
+  strange: 0.55,
+  /** distanceToSimilarity: shu masofa va undan uzoq 0% o'xshashlik. */
+  zeroSimilarity: 0.6,
+} as const;
 
 export interface FaceVerifyResult {
   distance: number;
@@ -28,6 +51,7 @@ export interface FaceVerifyResult {
 @Injectable({ providedIn: 'root' })
 export class FaceIdService {
   private config = inject(NGX_FACE_ID_CONFIG);
+  private engine = inject(HumanEngine);
 
   faceRecognationResult = signal<{
     similarity?: number;
@@ -36,58 +60,40 @@ export class FaceIdService {
   } | null>(null);
 
   isLoadedModels = false;
-  private modelsLoadingPromise?: Promise<void>;
+  private recognitionPromise?: Promise<FaceRecognitionNet>;
+
+  /**
+   * Human va yuzni tanish modellarini (~10 MB) yuklaydi. Har chaqirilganda bir xil promise
+   * qaytaradi; xato bo'lsa keyingi chaqiruv qayta urinadi.
+   */
   async loadModels(): Promise<void> {
-    if (this.isLoadedModels) {
-      return;
-    }
+    if (this.isLoadedModels) return;
+    await this.recognition();
+    this.isLoadedModels = true;
+  }
 
-    if (this.modelsLoadingPromise) {
-      return this.modelsLoadingPromise;
-    }
-
-    const MODEL_URL = this.config.modelsUrl;
-
-    // Modellar (~12 MB) har safar serverdan yuklanmasligi uchun Cache Storage'da saqlanadi
-    this.modelsLoadingPromise = Promise.all([
-      this.loadNet(faceapi.nets.tinyFaceDetector, MODEL_URL, 'tiny_face_detector_model'),
-      this.loadNet(faceapi.nets.ssdMobilenetv1, MODEL_URL, 'ssd_mobilenetv1_model'),
-      this.loadNet(faceapi.nets.faceLandmark68Net, MODEL_URL, 'face_landmark_68_model'),
-      this.loadNet(faceapi.nets.faceRecognitionNet, MODEL_URL, 'face_recognition_model'),
-    ])
-      .then(() => {
-        this.isLoadedModels = true;
+  private recognition(): Promise<FaceRecognitionNet> {
+    this.recognitionPromise ??= this.engine
+      .load()
+      .then((human) => {
+        this.deleteUnusedModels();
+        return FaceRecognitionNet.load(human.tf, this.config.modelsUrl, (url) =>
+          this.cachedFetch(url).then((res) => res.arrayBuffer()),
+        );
       })
       .catch((error) => {
-        this.modelsLoadingPromise = undefined;
+        this.recognitionPromise = undefined;
         throw error;
       });
-
-    return this.modelsLoadingPromise;
+    return this.recognitionPromise;
   }
 
-  private async loadNet(
-    net: { loadFromWeightMap(weightMap: faceapi.tf.NamedTensorMap): void },
-    baseUrl: string,
-    modelName: string,
-  ) {
-    const manifestResponse = await this.cachedFetch(
-      `${baseUrl}/${modelName}-weights_manifest.json`,
-    );
-    const manifest = await manifestResponse.json();
-
-    const loadWeights = faceapi.tf.io.weightsLoaderFactory((paths) =>
-      Promise.all(paths.map((path) => this.cachedFetch(path).then((res) => res.arrayBuffer()))),
-    );
-
-    net.loadFromWeightMap(await loadWeights(manifest, baseUrl));
-  }
-
-  // Modellar o'zgarsa versiyani oshiring — eski kesh o'chiriladi
+  // Yuzni tanish og'irliklari (~6 MB) Cache Storage'da. 2.x dagi kesh nomi saqlangan: og'irliklar
+  // o'sha, 2.x foydalanuvchilari ularni qayta yuklamaydi. O'zgarsa versiyani oshiring: eski kesh o'chiriladi.
   private static readonly MODELS_CACHE = 'face-api-models-v1';
 
   private async cachedFetch(url: string): Promise<Response> {
-    if (!('caches' in window)) {
+    if (typeof caches === 'undefined') {
       return this.fetchOrThrow(url);
     }
 
@@ -103,10 +109,8 @@ export class FaceIdService {
     }
 
     const response = await this.fetchOrThrow(url);
-    if (response.ok) {
-      cache.put(url, response.clone()).catch(() => undefined);
-      this.deleteOldModelCaches();
-    }
+    cache.put(url, response.clone()).catch(() => undefined);
+    this.deleteOldModelCaches();
     return response;
   }
 
@@ -116,6 +120,23 @@ export class FaceIdService {
       throw new Error(`Model yuklanmadi: (${response.status}) ${url}`);
     }
     return response;
+  }
+
+  /**
+   * 2.x shu keshga detektor modellarini ham yozgan (~6 MB). 3.0 da yuzni Human topadi, ular
+   * ishlatilmaydi: foydalanuvchi qurilmasida joy egallamasligi uchun o'chiriladi.
+   */
+  private deleteUnusedModels() {
+    if (typeof caches === 'undefined') return;
+    const unused = /(tiny_face_detector|ssd_mobilenetv1|face_landmark_68|mtcnn|face_expression|age_gender)_/;
+    caches
+      .open(FaceIdService.MODELS_CACHE)
+      .then(async (cache) => {
+        for (const request of await cache.keys()) {
+          if (unused.test(request.url)) await cache.delete(request);
+        }
+      })
+      .catch(() => undefined);
   }
 
   private deleteOldModelCaches() {
@@ -129,27 +150,31 @@ export class FaceIdService {
       .catch(() => undefined);
   }
 
-  async getDescriptor(img: HTMLImageElement) {
-    const detection = await faceapi.detectSingleFace(img).withFaceLandmarks().withFaceDescriptor();
-
-    if (!detection) {
+  /**
+   * Rasmdagi yuz descriptor'i (128 o'lcham). Yuzni Human topadi, descriptor'ni face-api'ning
+   * yuzni tanish tarmog'i beradi. Yuz bo'lmasa Error('Yuz topilmadi').
+   */
+  async getDescriptor(img: HTMLImageElement | HTMLCanvasElement): Promise<Float32Array> {
+    const net = await this.recognition();
+    // Rasm asl o'lchamida: <img> sahifada kichik ko'rsatilsa ham detektor va qirqim bir xil piksellarda
+    const canvas = toCanvas(img);
+    const face = await this.engine.detect(canvas, { antispoof: false });
+    const rect = alignedFaceRect(face?.mesh, canvas.width, canvas.height);
+    if (!rect) {
       throw new Error('Yuz topilmadi');
     }
-
-    return detection.descriptor;
+    return net.descriptor(canvas, rect);
   }
 
   async compareFaces(oldImg: HTMLImageElement, newImg: HTMLImageElement) {
     const descriptor1 = await this.getDescriptor(oldImg);
     const descriptor2 = await this.getDescriptor(newImg);
 
-    const distance = faceapi.euclideanDistance(descriptor1, descriptor2);
-
-    return distance;
+    return euclideanDistance(descriptor1, descriptor2);
   }
 
   distanceToSimilarity(distance: number): number {
-    const maxDistance = 0.6; // amaliy tajribada yaxshi
+    const maxDistance = FACE_VERIFY_THRESHOLDS.zeroSimilarity;
     const similarity = Math.max(0, 1 - distance / maxDistance) * 100;
     return Math.round(similarity);
   }
@@ -158,15 +183,15 @@ export class FaceIdService {
     return defer(async () => {
       const distance = await this.compareFaces(first, second);
       const similarity = this.distanceToSimilarity(distance);
-
-      let status: FaceVerifyStatus;
-
-      if (distance < 0.5) status = 'PASS';
-      else if (distance < 0.6) status = 'SHUBHALI';
-      else status = 'FAIL';
-
-      return { distance, similarity, status };
+      return { distance, similarity, status: this.statusFor(distance) };
     });
+  }
+
+  /** Masofa bo'yicha qaror. verify$ va verifyMultiple$ bir xil chegaralar bilan ishlaydi. */
+  statusFor(distance: number): FaceVerifyStatus {
+    if (distance < FACE_VERIFY_THRESHOLDS.pass) return 'PASS';
+    if (distance < FACE_VERIFY_THRESHOLDS.doubt) return 'SHUBHALI';
+    return 'FAIL';
   }
 
   // ---------- ADVANCED USAGE ----------
@@ -175,7 +200,7 @@ export class FaceIdService {
   }
 
   async compareMultiple(reference: Float32Array, liveDescriptors: Float32Array[]) {
-    const distances = liveDescriptors.map((d) => faceapi.euclideanDistance(reference, d));
+    const distances = liveDescriptors.map((d) => euclideanDistance(reference, d));
 
     return distances;
   }
@@ -183,12 +208,11 @@ export class FaceIdService {
   evaluate(distances: number[]): FaceVerifyResult {
     const similarities = distances.map((d) => this.distanceToSimilarity(d));
 
-    // 0.55 dan kichkina bolsa oradagi rasmlarda notogri tushib qolsa 0.56 ham qaytyapti. Shunga Pass lar sonini kamaytirish kerak yoki shu turgani maqul
     const minDistance = Math.min(...distances);
     const avgDistance = distances.reduce((a, b) => a + b, 0) / distances.length;
 
     let verySimilarFaceOrderIndex = 0;
-    let verySimilarFaceDistance = 1;
+    let verySimilarFaceDistance = Number.POSITIVE_INFINITY;
     distances.forEach((d, index) => {
       if (d < verySimilarFaceDistance) {
         verySimilarFaceDistance = d;
@@ -196,24 +220,12 @@ export class FaceIdService {
       }
     });
 
-    let status: FaceVerifyStatus;
-
-    // if (passCount >= 3 && avgDistance < 0.55) {
-    // if (passCount === distances.length && avgDistance < 0.55) {
-    // if (passCount === distances.length && avgDistance < 0.52) {
-    // if (passCount === distances.length && avgDistance < 0.51) {
-    // if (passCount >= 3 && avgDistance < 0.52) {
-    if (verySimilarFaceDistance < 0.45) {
-      status = 'PASS';
-    } else if (verySimilarFaceDistance < 0.52) {
-      status = 'SHUBHALI';
-    } else {
-      status = 'FAIL';
-    }
+    // Qaror eng o'xshash kadr bo'yicha: burilgan yoki xira kadr haqiqiy odamni yiqitmaydi
+    const status = this.statusFor(verySimilarFaceDistance);
 
     // FaceID dan o'ta olmagan eng yomon distance indexi
     let veryStrangeFaceOrderIndex: number | undefined = undefined;
-    let maxStrangeFaceDistance = 0.55;
+    let maxStrangeFaceDistance: number = FACE_VERIFY_THRESHOLDS.strange;
     distances.forEach((d, index) => {
       if (d >= maxStrangeFaceDistance) {
         maxStrangeFaceDistance = d;
@@ -268,10 +280,19 @@ export class FaceIdService {
       const frameDistances: (number | null)[] = [];
       for (const img of liveImgs) {
         const desc = await this.getDescriptor(img).catch(() => null);
-        frameDistances.push(desc ? faceapi.euclideanDistance(referenceDesc, desc) : null);
+        frameDistances.push(desc ? euclideanDistance(referenceDesc, desc) : null);
       }
 
       return this.evaluateFrames(frameDistances);
     });
   }
+}
+
+function toCanvas(img: HTMLImageElement | HTMLCanvasElement): HTMLCanvasElement {
+  if (img instanceof HTMLCanvasElement) return img;
+  const canvas = document.createElement('canvas');
+  canvas.width = img.naturalWidth || img.width;
+  canvas.height = img.naturalHeight || img.height;
+  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas;
 }
