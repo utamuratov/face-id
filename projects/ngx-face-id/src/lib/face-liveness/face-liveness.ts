@@ -10,8 +10,11 @@ import {
   signal,
   OnDestroy,
 } from '@angular/core';
-import { LivenessService } from './liveness.service';
+import { LIVENESS_FRAME_INTERVAL_MS, LivenessService } from './liveness.service';
 import { isPlatformBrowser } from '@angular/common';
+
+/** Taymer qadami; haqiqiy kadr oralig'ini `LivenessService.wantsFastFrames()` belgilaydi. */
+const FAST_TICK_MS = 100;
 
 @Component({
   selector: 'ngx-face-liveness',
@@ -158,10 +161,21 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
     await this.openCamera();
 
     this.busy = false;
+    this.lastFrameAt = 0;
     this.intervalId = setInterval(async () => {
       // Detektsiya 300 ms dan uzoq cho'zilsa (ayniqsa telefonda), oldingi kadr tugamasdan
       // yangisi boshlanmaydi: parallel chaqiruvlar holatni aralashtirib, qadamlarni beqaror qilardi.
       if (this.busy) return;
+      // Odatda har 300 ms da bir kadr. Ko'z qisish qadamida esa detektor ulgurganicha tez:
+      // ko'z qisish qisqa, siyrak kadrlarda "yopiq" holat tushib qolardi.
+      const now = Date.now();
+      if (
+        !this.liveness.wantsFastFrames() &&
+        now - this.lastFrameAt < LIVENESS_FRAME_INTERVAL_MS - 20
+      ) {
+        return;
+      }
+      this.lastFrameAt = now;
       this.busy = true;
       try {
         const done = await this.liveness.process(this.videoRef.nativeElement);
@@ -185,10 +199,11 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
       } finally {
         this.busy = false;
       }
-    }, 300);
+    }, FAST_TICK_MS);
   }
 
   private busy = false;
+  private lastFrameAt = 0;
 
   async openCamera() {
     try {

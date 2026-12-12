@@ -1,11 +1,23 @@
 import { isMobile } from '../utils/is-mobile';
 import { computed, Injectable, signal, WritableSignal } from '@angular/core';
 import * as faceapi from 'face-api.js';
+import {
+  BlinkDetector,
+  buildPlan,
+  eyeOpenness,
+  LivenessAction,
+  Pt,
+  randomDirection,
+  TurnDirection,
+  TurnTracker,
+  turnOffset,
+} from './liveness-checks';
 
 type Step =
   | 'START'
-  | 'CHALLENGE' // Tasodifiy yo'nalishga qarash
+  | 'CHALLENGE' // Tasodifiy yo'nalishga burilish
   | 'BLINK'
+  /** @deprecated 2.1.0 dan beri ishlatilmaydi: o'rniga ikkinchi CHALLENGE keladi. */
   | 'HEAD'
   | 'HOLD'
   | 'DONE'
@@ -14,9 +26,40 @@ type Step =
 
 type FaceInside = 'FACE_UNSTABLE' | 'OUTSIDE_OVAL' | 'COME_CLOSE' | 'VERY_CLOSE' | 'VALID';
 
-type ChallengeDirection = 'LEFT' | 'RIGHT';
-// 'UP' |
-// | 'DOWN';
+type ChallengeDirection = TurnDirection;
+
+/**
+ * Har kadrdagi o'lchovlar: chegaralarni real qurilmalarda sozlash uchun (demo'dagi debug panel).
+ * Faqat kuzatish uchun, shakli minor versiyada o'zgarishi mumkin.
+ */
+export interface LivenessMetrics {
+  step: Step;
+  /** Qolgan topshiriqlar bilan reja, masalan "LEFT, [BLINK], RIGHT". */
+  plan: string;
+  /** Detektor + landmark vaqti, ms. */
+  detectMs: number;
+  /** Ko'z ochiqligi (eyeOpenness) va ochiq holat darajasi. */
+  openness: number | null;
+  blinkBaseline: number | null;
+  /** openness / baseline: 1 ga yaqin = ochiq. "Yopiq" chegarasi `blinkCloseRatio`. */
+  eyeRatio: number | null;
+  /** Shu BLINK qadamidagi eng past eyeRatio: haqiqiy ko'z qisish qanchalik chuqur tushishini ko'rsatadi. */
+  minEyeRatio: number | null;
+  blinkCloseRatio: number;
+  blinkReopenRatio: number;
+  eyesClosed: boolean;
+  blinks: number;
+  /** Burilish: musbat LEFT, manfiy RIGHT; chegaralar turnLeft / -turnRight. */
+  turnOffset: number | null;
+  turnLeft: number;
+  turnRight: number;
+  wrongTurns: number;
+}
+
+/** Kadrlar orasidagi oddiy oraliq; ko'z qisish qadamida tezroq (komponent shunga qaraydi). */
+export const LIVENESS_FRAME_INTERVAL_MS = 300;
+// Oddiy tezlikdagi ikki kadr orasida kamida shuncha vaqt o'tadi (setInterval biroz kechikishi mumkin).
+const MIN_FRAME_GAP_MS = 250;
 
 @Injectable({ providedIn: 'root' })
 export class LivenessService {
@@ -29,19 +72,25 @@ export class LivenessService {
   private challengeDirection = signal<ChallengeDirection | null>(null);
   currentChallenge = computed(() => this.challengeDirection());
 
+  private metrics = signal<LivenessMetrics | null>(null);
+  /** Debug/sozlash uchun o'lchovlar: {@link LivenessMetrics}. */
+  currentMetrics = computed(() => this.metrics());
+  private minEyeRatio: number | null = null;
+  private blinksSeen = 0;
+
+  // Urinish rejasi: tasodifiy topshiriqlar ketma-ketligi (buildPlan)
+  private plan: LivenessAction[] = [];
+  private planIndex = 0;
+  private wrongTurns = 0;
+
   // Counters
   private missCount = 0;
-  private prevBlinkAvg = 0;
-  private blinkCount = 0;
-  private prevNoseX?: number;
+  private firstMissAt = 0;
+  private outsideCount = 0;
+  private firstOutsideAt = 0;
   private holdStart?: number;
+  private holdAnchor?: Pt;
   private challengeStartTime?: number;
-
-  // Anti-spoofing
-  private previousFrames: ImageData[] = [];
-  private readonly FRAME_BUFFER_SIZE = 5;
-  private textureVariances: number[] = [];
-  private motionVariances: number[] = [];
 
   private readonly MAX_ATTEMPTS_FACE_UNSTABLE = isMobile() ? 6 : 3;
   private readonly CHALLENGE_TIMEOUT = 5000; // 5 soniya
@@ -52,8 +101,18 @@ export class LivenessService {
   // Piksel emas, nisbat: kamera ruxsati va yuz kattaligidan qat'i nazar bir xil ishlaydi.
   private readonly TURN_RATIO_RIGHT = 0.11;
   private readonly TURN_RATIO_LEFT = 0.15;
+  // Bir urinishda shuncha marta teskari tomonga burilsa, urinish yangi topshiriqlar bilan
+  // qaytadan boshlanadi. Odam bir-ikki marta adashishi mumkin; chap-o'ngga aylanib turgan
+  // video esa har safar adashadi.
+  private readonly MAX_WRONG_TURNS = 3;
+  // HOLD: shuncha vaqt qimirlamay, to'g'ri qarab turish kerak.
+  private readonly HOLD_MS = 2000;
+  // HOLD paytida burun boshlang'ich joyidan shuncha (ko'zlar orasi masofasiga nisbatan)
+  // siljisa, 2 soniya qaytadan sanaladi (butun urinish emas). Tabiiy tebranishga yetarli.
+  private readonly HOLD_MAX_DRIFT = 0.35;
 
-  private outsideCount = 0;
+  private readonly blink = new BlinkDetector();
+  private readonly turn = new TurnTracker(this.TURN_RATIO_LEFT, this.TURN_RATIO_RIGHT);
 
   // Har kadrda qayta yaratilmaydi
   private readonly frameCanvas =
@@ -70,82 +129,170 @@ export class LivenessService {
     this.missCount = 0;
     this.outsideCount = 0;
     this.challengeDirection.set(null);
-    this.previousFrames = [];
-    this.textureVariances = [];
-    this.motionVariances = [];
+    this.metrics.set(null);
+  }
+
+  /**
+   * Ko'z qisish qadamida kadrlar tezroq olinishi kerak: oddiy ko'z qisish 100–400 ms davom etadi,
+   * 300 ms oraliqda "yopiq" kadr tez-tez tushib qolardi va odam bu qadamda qotib qolardi.
+   */
+  wantsFastFrames(): boolean {
+    return this.targetStep === 'BLINK';
   }
 
   /**
    * Yangi urinish boshlanganda oldingi urinishdan qolgan hisoblagichlarni tozalash
-   * (aks holda, masalan, eski blinkCount keyingi urinishda BLINK ni darhol o'tkazib yuboradi).
+   * (aks holda, masalan, eski ko'z qisish keyingi urinishda BLINK ni darhol o'tkazib yuboradi).
    */
   private resetAttempt() {
-    this.blinkCount = 0;
-    this.prevBlinkAvg = 0;
-    this.prevNoseX = undefined;
+    this.plan = [];
+    this.planIndex = 0;
+    this.wrongTurns = 0;
+    this.minEyeRatio = null;
+    this.blinksSeen = 0;
+    this.blink.reset();
+    this.turn.reset();
     this.holdStart = undefined;
+    this.holdAnchor = undefined;
     this.challengeStartTime = undefined;
   }
 
-  /**
-   * Challenge yo'nalishini generatsiya qilish
-   */
-  private generateChallenge() {
-    const challenges: ChallengeDirection[] = [
-      'LEFT',
-      'RIGHT',
-      // 'UP',
-      // 'DOWN'
-    ];
-    const randomIndex = Math.floor(Math.random() * challenges.length);
-    this.challengeDirection.set(challenges[randomIndex]);
-    // Taymer shu yerda emas, challenge birinchi marta haqiqatan tekshirilganda
-    // (yuz oval ichida, VALID, matn ekranda) boshlanadi: checkChallengeResponse ga qarang.
-    this.challengeStartTime = undefined;
-  }
-
-  /**
-   * Challenge javobini tekshirish
-   */
-  private checkChallengeResponse(lm: faceapi.FaceLandmarks68): boolean {
-    // Har qanday sabab bilan yo'nalish yo'qolgan bo'lsa, CHALLENGE da qotib qolmaslik uchun
-    if (!this.challengeDirection()) {
-      this.generateChallenge();
+  /** Urinishni boshidan (yangi tasodifiy topshiriqlar bilan) boshlash. */
+  private restartAttempt() {
+    if (this.targetStep !== 'START') {
+      this.updateStepWithDelay('START');
     }
+    this.challengeDirection.set(null);
+  }
 
+  /** Rejadagi joriy topshiriqni ekranga chiqarish. */
+  private enterAction() {
+    const action = this.plan[this.planIndex];
+    if (action.kind === 'TURN') {
+      this.turn.reset();
+      // Taymer shu yerda emas, challenge birinchi marta haqiqatan tekshirilganda
+      // (yuz oval ichida, VALID, matn ekranda) boshlanadi: checkTurn ga qarang.
+      this.challengeStartTime = undefined;
+      this.challengeDirection.set(action.direction);
+      this.updateStepWithDelay('CHALLENGE');
+    } else {
+      this.blink.reset();
+      this.minEyeRatio = null;
+      this.challengeDirection.set(null);
+      this.updateStepWithDelay('BLINK');
+    }
+  }
+
+  /** Joriy topshiriq bajarildi: keyingisiga yoki HOLD ga o'tish. */
+  private advance() {
+    this.planIndex++;
+    if (this.planIndex < this.plan.length) {
+      this.enterAction();
+      return;
+    }
+    this.challengeDirection.set(null);
+    this.holdStart = undefined;
+    this.holdAnchor = undefined;
+    this.updateStepWithDelay('HOLD');
+  }
+
+  /**
+   * Burilish topshirig'ini tekshirish.
+   * true: topshiriq bajarildi.
+   */
+  private checkTurn(lm: faceapi.FaceLandmarks68, action: { direction: TurnDirection }): boolean {
     const now = Date.now();
     if (!this.challengeStartTime) {
       this.challengeStartTime = now;
     }
 
     // Timeout: o'sha challenge ga abadiy qotib qolmasdan, yangi yo'nalish beramiz
+    // (bir tomonga burilish noqulay bo'lsa, odamga boshqa tomon tushishi mumkin).
     if (now - this.challengeStartTime > this.CHALLENGE_TIMEOUT) {
-      this.generateChallenge();
+      action.direction = randomDirection();
+      this.challengeDirection.set(action.direction);
       this.challengeStartTime = now;
       return false;
     }
 
-    const nose = lm.getNose()[3];
-    const leftEye = lm.getLeftEye()[0];
-    const rightEye = lm.getRightEye()[3];
+    const offset = turnOffset(lm.positions);
+    if (offset === null) return false;
 
-    const centerX = (leftEye.x + rightEye.x) / 2;
-    const eyeDist = Math.abs(rightEye.x - leftEye.x);
-    if (eyeDist < 1) return false;
-    // const centerY = (leftEye.y + rightEye.y) / 2;
-
-    switch (this.challengeDirection()) {
-      case 'RIGHT':
-        return nose.x < centerX - eyeDist * this.TURN_RATIO_RIGHT;
-      case 'LEFT':
-        return nose.x > centerX + eyeDist * this.TURN_RATIO_LEFT;
-      // case 'UP':
-      //     return nose.y < centerY - threshold;
-      // case 'DOWN':
-      //     return nose.y > centerY + threshold;
-      default:
-        return false;
+    const result = this.turn.update(offset, action.direction);
+    if (result === 'WRONG') {
+      this.wrongTurns++;
+      if (this.wrongTurns >= this.MAX_WRONG_TURNS) {
+        this.restartAttempt();
+      }
+      return false;
     }
+    return result === 'PASS';
+  }
+
+  private checkBlink(lm: faceapi.FaceLandmarks68): boolean {
+    const openness = eyeOpenness(lm.positions);
+    if (openness === null) return false;
+    const blinked = this.blink.update(openness, Date.now());
+    const baseline = this.blink.openBaseline;
+    if (baseline) {
+      const ratio = openness / baseline;
+      this.minEyeRatio = Math.min(this.minEyeRatio ?? ratio, ratio);
+    }
+    if (blinked) this.blinksSeen++;
+    return blinked;
+  }
+
+  private publishMetrics(lm: faceapi.FaceLandmarks68 | undefined, detectMs: number) {
+    const openness = lm ? eyeOpenness(lm.positions) : null;
+    const baseline = this.blink.openBaseline;
+    const { close, reopen } = this.blink.ratios;
+    this.metrics.set({
+      step: this.targetStep,
+      plan: this.plan
+        .map((a, i) => {
+          const name = a.kind === 'TURN' ? a.direction : 'BLINK';
+          return i === this.planIndex ? `[${name}]` : name;
+        })
+        .join(', '),
+      detectMs: Math.round(detectMs),
+      openness,
+      blinkBaseline: baseline,
+      eyeRatio: openness !== null && baseline ? openness / baseline : null,
+      minEyeRatio: this.minEyeRatio,
+      blinkCloseRatio: close,
+      blinkReopenRatio: reopen,
+      eyesClosed: this.blink.isClosed,
+      blinks: this.blinksSeen,
+      turnOffset: lm ? turnOffset(lm.positions) : null,
+      turnLeft: this.TURN_RATIO_LEFT,
+      turnRight: this.TURN_RATIO_RIGHT,
+      wrongTurns: this.wrongTurns,
+    });
+  }
+
+  /**
+   * HOLD: to'g'ri qarab, qimirlamay 2 soniya turish. Odam burilsa yoki ko'p siljisa,
+   * faqat taymer qaytadan boshlanadi. true: 2 soniya to'ldi.
+   */
+  private checkHold(lm: faceapi.FaceLandmarks68): boolean {
+    const now = Date.now();
+    const p = lm.positions;
+    const nose = p[30];
+    const eyeDist = Math.abs(p[45].x - p[36].x);
+    const offset = turnOffset(p);
+
+    const turned = offset === null || this.turn.isTurned(offset);
+    const drifted =
+      !this.holdAnchor ||
+      Math.hypot(nose.x - this.holdAnchor.x, nose.y - this.holdAnchor.y) >
+        eyeDist * this.HOLD_MAX_DRIFT;
+
+    if (!this.holdStart || turned || drifted) {
+      this.holdStart = now;
+      this.holdAnchor = { x: nose.x, y: nose.y };
+      return false;
+    }
+    return now - this.holdStart >= this.HOLD_MS;
   }
 
   // ---------- OVAL VA YUZ TEKSHIRUVI ----------
@@ -174,11 +321,16 @@ export class LivenessService {
     );
 
     if (!inside) {
+      const now = Date.now();
+      if (this.outsideCount === 0) this.firstOutsideAt = now;
       this.outsideCount++;
-      if (this.outsideCount >= this.MAX_OUTSIDE_FRAMES && this.targetStep !== 'START') {
-        // this.step.set('START');
-        this.updateStepWithDelay('START');
-        this.challengeDirection.set(null);
+      // Kadrlar soni ham, vaqt ham: ko'z qisish qadamida kadrlar tezroq olinadi va
+      // faqat kadr sanalsa, reset avvalgidan 3 baravar tez ishlab ketardi.
+      if (
+        this.outsideCount >= this.MAX_OUTSIDE_FRAMES &&
+        now - this.firstOutsideAt >= (this.MAX_OUTSIDE_FRAMES - 1) * MIN_FRAME_GAP_MS
+      ) {
+        this.restartAttempt();
       }
       this.updateFacInsideWithDelay('OUTSIDE_OVAL');
       return false;
@@ -191,60 +343,16 @@ export class LivenessService {
 
     if (fillRatio < 0.42) {
       this.updateFacInsideWithDelay('COME_CLOSE');
-      // if (this.step() !== 'START') {
-      //     this.step.set('START');
-      // }
       return false;
     }
 
     if (fillRatio > 1.1) {
       this.updateFacInsideWithDelay('VERY_CLOSE');
-      // if (this.step() !== 'START') {
-      //     this.step.set('START');
-      // }
       return false;
     }
 
     this.updateFacInsideWithDelay('VALID');
     return true;
-  }
-
-  // ---------- BLINK, HEAD, MOUTH ----------
-
-  private dist(a: faceapi.Point, b: faceapi.Point) {
-    return Math.hypot(a.x - b.x, a.y - b.y);
-  }
-
-  private eyeEAR(eye: faceapi.Point[]) {
-    return (
-      (this.dist(eye[1], eye[5]) + this.dist(eye[2], eye[4])) / (2 * this.dist(eye[0], eye[3]))
-    );
-  }
-
-  private isBlink(lm: faceapi.FaceLandmarks68) {
-    const left = this.eyeEAR(lm.getLeftEye());
-    const right = this.eyeEAR(lm.getRightEye());
-    const avg = (left + right) / 2;
-
-    if (this.prevBlinkAvg === 0 || Math.abs(avg - this.prevBlinkAvg) < 0.01) {
-      this.prevBlinkAvg = avg;
-      return false;
-    }
-
-    this.prevBlinkAvg = avg;
-    this.blinkCount++;
-    return this.blinkCount > 2;
-  }
-
-  private isHeadMoved(lm: faceapi.FaceLandmarks68) {
-    const nose = lm.getNose()[3];
-    if (!this.prevNoseX) {
-      this.prevNoseX = nose.x;
-      return false;
-    }
-    const moved = Math.abs(nose.x - this.prevNoseX) > 30;
-    this.prevNoseX = nose.x;
-    return moved;
   }
 
   // ---------- MAIN PROCESS ----------
@@ -265,18 +373,34 @@ export class LivenessService {
 
     const tinyOptions = isMobile() ? this.detectorOptions.mobile : this.detectorOptions.desktop;
 
+    const detectStart = performance.now();
     const result = await faceapi.detectSingleFace(canvas, tinyOptions).withFaceLandmarks();
+    const detectMs = performance.now() - detectStart;
+    try {
+      return this.processResult(result, video);
+    } finally {
+      // Qaror qabul qilingandan keyin: shu kadrdagi holatni ko'rsatadi
+      this.publishMetrics(result?.landmarks, detectMs);
+    }
+  }
 
+  private processResult(
+    result: faceapi.WithFaceLandmarks<{ detection: faceapi.FaceDetection }> | undefined,
+    video: HTMLVideoElement,
+  ): { done: boolean; capture: boolean; reset?: boolean } {
     // Yuz topilmasa
     if (!result) {
+      const now = Date.now();
+      if (this.missCount === 0) this.firstMissAt = now;
       this.missCount++;
 
-      if (this.missCount > this.MAX_ATTEMPTS_FACE_UNSTABLE) {
+      // Kadrlar soni ham, vaqt ham (isFaceInsideOval dagi izohga qarang)
+      if (
+        this.missCount > this.MAX_ATTEMPTS_FACE_UNSTABLE &&
+        now - this.firstMissAt >= this.MAX_ATTEMPTS_FACE_UNSTABLE * MIN_FRAME_GAP_MS
+      ) {
         this.updateFacInsideWithDelay('FACE_UNSTABLE');
-        if (this.targetStep !== 'START') {
-          this.updateStepWithDelay('START');
-          this.challengeDirection.set(null);
-        }
+        this.restartAttempt();
       }
 
       return { done: false, capture: false };
@@ -287,9 +411,6 @@ export class LivenessService {
     // ✅ Oval ichida ekanligini tekshirish
     const insideOval = this.isFaceInsideOval(result.detection.box, video);
     if (!insideOval) {
-      // if (this.step() === 'HOLD') {
-      //     this.holdStart = Date.now();
-      // }
       return { done: false, capture: false };
     }
 
@@ -301,38 +422,35 @@ export class LivenessService {
     }
 
     const lm = result.landmarks;
+    const step = this.step();
+    const action = this.plan[this.planIndex];
 
     // ✅ Step bo'yicha jarayon
-    if (this.step() === 'START') {
+    if (step === 'START') {
       this.resetAttempt();
-      this.updateStepWithDelay('CHALLENGE');
-      this.generateChallenge();
+      this.plan = buildPlan();
+      this.enterAction();
       return { done: false, capture: true, reset: true };
-    } else if (this.step() === 'CHALLENGE') {
-      if (this.checkChallengeResponse(lm)) {
-        this.updateStepWithDelay('BLINK');
-        this.challengeDirection.set(null);
+    }
+
+    if (step === 'CHALLENGE' || step === 'BLINK') {
+      // Reja yo'qolgan yoki qadamga mos kelmasa (bo'lmasligi kerak), qotib qolmasdan boshidan
+      const expected = step === 'CHALLENGE' ? 'TURN' : 'BLINK';
+      if (!action || action.kind !== expected) {
+        this.restartAttempt();
+        return { done: false, capture: false };
+      }
+      const passed = action.kind === 'TURN' ? this.checkTurn(lm, action) : this.checkBlink(lm);
+      if (passed) {
+        this.advance();
         return { done: false, capture: true };
       }
-      // Challenge kutilmoqda
       return { done: false, capture: false };
-    } else if (this.step() === 'BLINK' && this.isBlink(lm)) {
-      this.blinkCount = 0;
-      this.updateStepWithDelay('HEAD');
-      return { done: false, capture: true };
-    } else if (this.step() === 'HEAD' && this.isHeadMoved(lm)) {
-      this.updateStepWithDelay('HOLD');
-      this.holdStart = Date.now();
-      return { done: false, capture: true };
-    } else if (this.step() === 'HOLD') {
-      if (!this.holdStart) {
-        this.holdStart = Date.now();
-      }
-      if (Date.now() - this.holdStart >= 2000) {
-        this.updateStepWithDelay('DONE', 0);
-        // this.step.set('DONE');
-        return { done: true, capture: true };
-      }
+    }
+
+    if (step === 'HOLD' && this.checkHold(lm)) {
+      this.updateStepWithDelay('DONE', 0);
+      return { done: true, capture: true };
     }
 
     return { done: false, capture: false };
