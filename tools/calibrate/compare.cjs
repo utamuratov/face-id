@@ -11,7 +11,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const THRESHOLDS = { 'PASS < 0.45': 0.45, 'SHUBHALI < 0.52': 0.52, 'verify$ PASS < 0.5': 0.5, 'verify$ < 0.6': 0.6, 'strange 0.55': 0.55 };
+// 0.5 / 0.6: 2.x verify$ chegaralari, taqqoslash uchun
+const THRESHOLDS = { 'PASS < 0.45': 0.45, 'SHUBHALI < 0.52': 0.52, 'strange 0.55': 0.55, '2.x verify$ PASS < 0.5': 0.5, '2.x verify$ < 0.6': 0.6 };
 const IMPOSTORS = 2_000_000;
 
 function load(spec) {

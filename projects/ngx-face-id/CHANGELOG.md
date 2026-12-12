@@ -2,8 +2,8 @@
 
 ## 3.0.0
 
-face-api.js is replaced by [Human](https://github.com/vladmandic/human). Verify keeps its thresholds and
-lets fewer real people fail, liveness keeps its steps, and two new anti-spoof signals are recorded
+face-api.js is replaced by [Human](https://github.com/vladmandic/human). `verifyMultiple$` keeps its thresholds and
+lets fewer real people fail, `verify$` now uses the same ones, liveness keeps its steps, and two new anti-spoof signals are recorded
 without rejecting anyone yet.
 
 ### Breaking
@@ -20,8 +20,13 @@ without rejecting anyone yet.
 - The public API of `FaceIdService`, `LivenessService` and `NgxFaceLiveness` is unchanged otherwise;
   `getDescriptor` now also accepts a canvas.
 - `allowedCommonJsDependencies: ["node-fetch"]` is no longer needed.
+- **`verify$` is as strict as `verifyMultiple$`:** `PASS` < 0.45 (was 0.5), `SHUBHALI` < 0.52 (was 0.6).
+  Only `PASS` grants access, and a single pair of photos should not be looser than the best of three liveness
+  frames. On LFW a different person now passes 0.0029% of the time instead of 0.020%; a real person is
+  rejected 51% of the time instead of 34% (LFW photos span years and angles, so real use rejects far fewer).
+  `FaceIdService.statusFor(distance)` applies the rule for both.
 
-### Verify: same thresholds, fewer real people rejected
+### verifyMultiple$: same thresholds, fewer real people rejected
 
 Human finds the face; the 2.x recognition network (ported to Human's TensorFlow.js, no face-api.js) makes
 the descriptor from the same crop face-api would use. Measured on LFW (7701 images, 8101 same-person and
@@ -31,9 +36,8 @@ the descriptor from the same crop face-api would use. Measured on LFW (7701 imag
 | --------------- | --------------------- | ------------------------------ |
 | PASS < 0.45     | 0.0036% → 0.0029%     | 55% → 51%                      |
 | SHUBHALI < 0.52 | 0.041% → 0.044%       | 28% → 19%                      |
-| verify$ < 0.6   | 0.63% → 0.71%         | 16% → 4.6%                     |
 
-So 0.45 / 0.52 / 0.5 / 0.6 / 0.55 stay as they were (now also exported as `FACE_VERIFY_THRESHOLDS`). Most of the
+So 0.45 / 0.52 / 0.55 stay as they were (now also exported as `FACE_VERIFY_THRESHOLDS`). Most of the
 gain is detection: the 2.x detector found no face in 6.6% of LFW images, Human in 0.04%. Human's own
 recognition models (faceres, insightface, mobilefacenet) were measured too and rejected more real people at
 the same false-match rate, so they are not used. Scripts: `tools/calibrate`.

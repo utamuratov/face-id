@@ -7,23 +7,23 @@ import { euclideanDistance, HumanEngine } from './human-engine';
 export type FaceVerifyStatus = 'PASS' | 'SHUBHALI' | 'FAIL';
 
 /**
- * Qaror chegaralari: 128 o'lchamli descriptor'lar orasidagi euclidean masofa (2.x dagi bilan bir xil).
+ * Qaror chegaralari: 128 o'lchamli descriptor'lar orasidagi euclidean masofa. verifyMultiple$ uchun
+ * 2.x dagi bilan bir xil; verify$ 3.0 dan boshlab ham shularni ishlatadi (2.x da 0.5 / 0.6 edi).
  * 3.0 da yuzni Human topadi, shuning uchun ular LFW'da qayta o'lchandi: shu chegaralarda begona
  * odamni o'tkazib yuborish (FMR) 2.x darajasida qoldi, haqiqiy odamni rad etish (FNMR) esa
  * kamaydi. Batafsil: README "Natija".
  * O'zgartirish tekshiruvdan kim o'tishini o'zgartiradi: faqat major versiyada.
  */
 export const FACE_VERIFY_THRESHOLDS = {
-  /** verifyMultiple$: eng yaqin kadr shundan kichik bo'lsa PASS. */
+  /**
+   * Shundan kichik bo'lsa PASS: verify$ da ikki rasm orasidagi masofa, verifyMultiple$ da eng
+   * yaqin kadr. Faqat PASS kirishga ruxsat beradi.
+   */
   pass: 0.45,
-  /** verifyMultiple$: shundan kichik bo'lsa SHUBHALI, aks holda FAIL. */
+  /** Shundan kichik bo'lsa SHUBHALI (xabar sifatida), aks holda FAIL. */
   doubt: 0.52,
   /** Shundan uzoq kadrlarning eng yomoni veryStrangeFaceOrderIndex bo'ladi. */
   strange: 0.55,
-  /** verify$ (ikki rasm): PASS chegarasi. */
-  pairPass: 0.5,
-  /** verify$ (ikki rasm): SHUBHALI chegarasi. */
-  pairDoubt: 0.6,
   /** distanceToSimilarity: shu masofa va undan uzoq 0% o'xshashlik. */
   zeroSimilarity: 0.6,
 } as const;
@@ -183,15 +183,15 @@ export class FaceIdService {
     return defer(async () => {
       const distance = await this.compareFaces(first, second);
       const similarity = this.distanceToSimilarity(distance);
-
-      let status: FaceVerifyStatus;
-
-      if (distance < FACE_VERIFY_THRESHOLDS.pairPass) status = 'PASS';
-      else if (distance < FACE_VERIFY_THRESHOLDS.pairDoubt) status = 'SHUBHALI';
-      else status = 'FAIL';
-
-      return { distance, similarity, status };
+      return { distance, similarity, status: this.statusFor(distance) };
     });
+  }
+
+  /** Masofa bo'yicha qaror. verify$ va verifyMultiple$ bir xil chegaralar bilan ishlaydi. */
+  statusFor(distance: number): FaceVerifyStatus {
+    if (distance < FACE_VERIFY_THRESHOLDS.pass) return 'PASS';
+    if (distance < FACE_VERIFY_THRESHOLDS.doubt) return 'SHUBHALI';
+    return 'FAIL';
   }
 
   // ---------- ADVANCED USAGE ----------
@@ -220,16 +220,8 @@ export class FaceIdService {
       }
     });
 
-    let status: FaceVerifyStatus;
-
     // Qaror eng o'xshash kadr bo'yicha: burilgan yoki xira kadr haqiqiy odamni yiqitmaydi
-    if (verySimilarFaceDistance < FACE_VERIFY_THRESHOLDS.pass) {
-      status = 'PASS';
-    } else if (verySimilarFaceDistance < FACE_VERIFY_THRESHOLDS.doubt) {
-      status = 'SHUBHALI';
-    } else {
-      status = 'FAIL';
-    }
+    const status = this.statusFor(verySimilarFaceDistance);
 
     // FaceID dan o'ta olmagan eng yomon distance indexi
     let veryStrangeFaceOrderIndex: number | undefined = undefined;

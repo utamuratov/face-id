@@ -30,12 +30,14 @@ Bir rasm ~0.2 s (v3) va ~0.6 s (v2). Tezlashtirish uchun parallel ishga tushirin
 
 7701 rasm, 8101 haqiqiy juftlik, 2 mln begona juftlik.
 
-| Chegara         | FMR v2  | FMR v3  | FNMR v2 | FNMR v3 |
-| --------------- | ------- | ------- | ------- | ------- |
-| PASS < 0.45     | 0.0036% | 0.0029% | 55.0%   | 51.0%   |
-| SHUBHALI < 0.52 | 0.041%  | 0.044%  | 28.2%   | 19.5%   |
-| verify$ < 0.5   | 0.020%  | 0.021%  | 34.0%   | 26.7%   |
-| verify$ < 0.6   | 0.63%   | 0.71%   | 15.5%   | 4.6%    |
+| Chegara                | FMR v2  | FMR v3  | FNMR v2 | FNMR v3 |
+| ---------------------- | ------- | ------- | ------- | ------- |
+| PASS < 0.45            | 0.0036% | 0.0029% | 55.0%   | 51.0%   |
+| SHUBHALI < 0.52        | 0.041%  | 0.044%  | 28.2%   | 19.5%   |
+| 2.x verify$ PASS < 0.5 | 0.020%  | 0.021%  | 34.0%   | 26.7%   |
+| 2.x verify$ < 0.6      | 0.63%   | 0.71%   | 15.5%   | 4.6%    |
+
+3.0 da `verify$` ham 0.45 / 0.52 bilan ishlaydi; 0.5 / 0.6 qatorlari 2.x bilan taqqoslash uchun.
 
 Yuz topilmadi: v2 512 rasmda (6.6%), v3 3 rasmda (0.04%).
 

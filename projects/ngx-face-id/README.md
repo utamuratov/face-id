@@ -137,7 +137,7 @@ Demo'da `?debug=1` bilan kamera ostida har kadrdagi qiymatlar va oxirgi hisobot 
 
 ## Natija
 
-`verifyMultiple$(reference, frames)` qaror qabul qilishda **eng o'xshash** kadrga qaraydi (euclidean distance):
+`verifyMultiple$(reference, frames)` qaror qabul qilishda **eng o'xshash** kadrga qaraydi (euclidean distance). Ikki rasmni solishtiradigan `verify$(a, b)` xuddi shu chegaralar bilan ikki rasm orasidagi masofaga qaraydi:
 
 | Eng yaqin kadr masofasi | `status`   |
 | ----------------------- | ---------- |
@@ -150,7 +150,7 @@ Demo'da `?debug=1` bilan kamera ostida har kadrdagi qiymatlar va oxirgi hisobot 
 - `veryStrangeFaceOrderIndex`: 0.55 dan uzoq kadrlarning eng yomoni;
 - `avgDistance` va `details.distances`: har bir kadr bo'yicha masofa.
 
-Ikki rasmni solishtiradigan `verify$(a, b)` boshqa chegaralar bilan ishlaydi: `PASS` < 0.5, `SHUBHALI` < 0.6.
+Kirishga faqat `PASS` ruxsat beradi; `SHUBHALI` va `FAIL` sabab sifatida yozib qo'yish uchun.
 Chegaralar `FACE_VERIFY_THRESHOLDS`da va unit testlar bilan qotirilgan.
 
 ### Chegaralar qanday tanlangan
@@ -162,9 +162,9 @@ Ko'rsatkichlar xalqaro usulda (ISO/IEC 19795): **FMR** (begona odam o'tib ketadi
 | --------------- | ------- | ------- | -------- | -------- |
 | PASS < 0.45     | 0.0036% | 0.0029% | 55%      | 51%      |
 | SHUBHALI < 0.52 | 0.041%  | 0.044%  | 28%      | 19%      |
-| verify$ < 0.6   | 0.63%   | 0.71%   | 16%      | 4.6%     |
 
-Xavfsizlik 2.x darajasida qoldi, haqiqiy odam esa kamroq rad etiladi. Asosiy sabab: 2.x detektori LFW rasmlarining 6.6% ida yuz topmasdi, Human esa 0.04% ida.
+Xavfsizlik 2.x darajasida qoldi, haqiqiy odam esa kamroq rad etiladi.
+2.x da `verify$` yumshoqroq edi (`PASS` < 0.5): unda begona odam 0.020% hollarda o'tardi, 3.0 da 0.0029%. Buning narxi: bitta juft rasmda haqiqiy odam LFW'da 34% o'rniga 51% hollarda rad etiladi. Asosiy sabab: 2.x detektori LFW rasmlarining 6.6% ida yuz topmasdi, Human esa 0.04% ida.
 Human'ning o'z yuzni tanish modellari (faceres, insightface, mobilefacenet) ham sinaldi: bir xil FMR'da ular ko'proq odamni rad etdi (faceres: PASS darajasida 57%, SHUBHALI darajasida 38%).
 LFW'dagi FNMR liveness kadrlariga qaraganda ancha yuqori: unda rasmlar har xil yillarda va burchaklarda olingan. Ishlab chiqarishda 3 ta kadrdan eng yaqini olinadi, bu FNMR'ni yanada pasaytiradi.
 O'lchash skriptlari: repo'dagi [`tools/calibrate`](https://github.com/utamuratov/face-id/tree/main/tools/calibrate). Ularni o'z rasmlaringizda ham ishga tushirish mumkin.
