@@ -121,6 +121,9 @@ export class StudentFaceId {
 Aks holda sekin internetda foydalanuvchi liveness'ni modellardan oldin tugatadi va tekshiruv xato bilan tugaydi.
 `loadModels()` har chaqirilganda bir xil promise qaytaradi, modellar ikki marta yuklanmaydi.
 
+Bazadagi rasmni oldindan kichraytirish shart emas: uzun tomoni 1024 px dan katta rasm solishtirishdan oldin kichraytiriladi (3.0.1).
+Telefon kamerasining 12 MP rasmi asl o'lchamida iOS Safari'da sahifani qayta yuklatardi.
+
 ### Kuzatish hisoboti (`livenessReport`)
 
 `capturedImages`dan oldin chiqadi. Hozircha hech narsani rad etmaydi: chegaralarni real ma'lumot bilan tanlash uchun uni kadrlar bilan birga saqlang.

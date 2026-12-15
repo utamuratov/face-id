@@ -1,5 +1,23 @@
 # Changelog
 
+## 3.0.1
+
+### Fixed
+
+- **iOS Safari reloaded the page during verify with a large reference photo.** `getDescriptor` (and so
+  `verify$`, `verifyMultiple$`, `compareFaces`) passed the image through canvas and WebGL at its full size. A
+  12 MP phone camera photo took several hundred MB of GPU memory, and iOS killed and reloaded the tab
+  right after liveness, when verify started. Images whose long side is over 1024 px are now scaled down
+  first; smaller images and canvases are used as before. The network only sees a 150x150 aligned crop, so
+  nothing is lost: on the demo sample upscaled to 3024x4032, the same-person distance was 0.277 at full
+  size and 0.205 after scaling, against 0.199 for the original photo (a large face sampled straight down to
+  150x150 aliases). Measured in Chrome (`tf.memory().numBytesInGPUAllocated` after one `verify$`): +710 MB
+  before, +24 MB after.
+- Temporary canvases (the scaled input and each captured liveness frame) are released right after use:
+  Safari frees canvas memory late and has a shared limit for all canvases on a page.
+
+No API or threshold changes.
+
 ## 3.0.0
 
 face-api.js is replaced by [Human](https://github.com/vladmandic/human). Verify keeps the 2.x false-match rate

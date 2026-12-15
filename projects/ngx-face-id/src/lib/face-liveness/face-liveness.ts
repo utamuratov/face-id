@@ -11,6 +11,7 @@ import {
   OnDestroy,
 } from '@angular/core';
 import { HumanEngine } from './human-engine';
+import { releaseCanvas } from './input-canvas';
 import { LivenessReport, LivenessService } from './liveness.service';
 import { isPlatformBrowser } from '@angular/common';
 
@@ -287,7 +288,17 @@ export class NgxFaceLiveness implements OnInit, OnDestroy {
 
     canvas.getContext('2d')!.drawImage(video, 0, 0);
 
-    return new Promise((res) => canvas.toBlob((b) => res(b!), 'image/jpeg', 0.9));
+    return new Promise((res) =>
+      canvas.toBlob(
+        (b) => {
+          // Har urinishda 3 ta kadr, bir sahifada ko'p urinish: canvas'lar iOS chegarasiga yig'ilmasin
+          releaseCanvas(canvas);
+          res(b!);
+        },
+        'image/jpeg',
+        0.9,
+      ),
+    );
   }
 
   sendToBackend(blob: Blob) {

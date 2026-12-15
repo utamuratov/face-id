@@ -2,6 +2,9 @@ import { TestBed } from '@angular/core/testing';
 import { NGX_FACE_ID_CONFIG, provideNgxFaceId } from '@utamuratov/ngx-face-id/config';
 import { firstValueFrom } from 'rxjs';
 import { FaceIdService } from './face-id.service';
+import type { FaceResult } from '@vladmandic/human';
+import type { MockInstance } from 'vitest';
+import { FaceInput, HumanEngine } from './human-engine';
 
 /**
  * Pins the decision rule that runs in production.
@@ -156,6 +159,95 @@ describe('NGX_FACE_ID_CONFIG', () => {
     });
 
     expect(TestBed.inject(NGX_FACE_ID_CONFIG).modelsUrl).toBe('/admin/models');
+  });
+});
+
+/**
+ * A phone camera photo (12 MP) at full size is ~750 MB of canvases and WebGL textures, and iOS
+ * reloads the page. The network only ever sees a 150x150 crop, so the input is capped first.
+ */
+describe('FaceIdService.getDescriptor input size', () => {
+  let service: FaceIdService;
+  let detect: MockInstance<HumanEngine['detect']>;
+  let descriptor: ReturnType<typeof vi.fn>;
+  let drawn: { width: number; height: number }[];
+
+  /** A face mesh with the five alignment points, enough for faceAlignment(). */
+  const mesh = Array.from({ length: 468 }, (_, i) => [100 + (i % 7) * 10, 100 + (i % 5) * 12, 0]);
+  const image = (width: number, height: number) =>
+    ({ naturalWidth: width, naturalHeight: height }) as HTMLImageElement;
+
+  beforeEach(() => {
+    TestBed.configureTestingModule({});
+    service = TestBed.inject(FaceIdService);
+    drawn = [];
+    // jsdom has no canvas: drawImage only records the target size
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      const canvas = this;
+      return {
+        drawImage: () => drawn.push({ width: canvas.width, height: canvas.height }),
+      } as unknown as CanvasRenderingContext2D;
+    } as unknown as HTMLCanvasElement['getContext']);
+    detect = vi
+      .spyOn(TestBed.inject(HumanEngine), 'detect')
+      .mockResolvedValue({ mesh } as unknown as FaceResult);
+    descriptor = vi.fn().mockResolvedValue(new Float32Array(128));
+    vi.spyOn(
+      service as unknown as { recognition: () => Promise<unknown> },
+      'recognition',
+    ).mockResolvedValue({ descriptor });
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  const sizeOf = (canvas: FaceInput) => ({ width: canvas.width, height: canvas.height });
+
+  it('scales a 12 MP photo down to 1024 px on the long side', async () => {
+    await service.getDescriptor(image(3024, 4032));
+
+    expect(drawn).toEqual([{ width: 768, height: 1024 }]);
+    expect(detect.mock.calls[0][0]).toBe(descriptor.mock.calls[0][0]);
+  });
+
+  it('keeps a small photo at its natural size, not the size it is shown at', async () => {
+    await service.getDescriptor({ ...image(640, 480), width: 48, height: 48 } as HTMLImageElement);
+
+    expect(drawn).toEqual([{ width: 640, height: 480 }]);
+  });
+
+  it('passes a small canvas through untouched', async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 640, height: 480 });
+
+    await service.getDescriptor(canvas);
+
+    expect(detect.mock.calls[0][0]).toBe(canvas);
+    expect(sizeOf(canvas)).toEqual({ width: 640, height: 480 });
+    expect(drawn).toEqual([]);
+  });
+
+  it('copies a large canvas down instead of using it as is', async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 4032, height: 3024 });
+
+    await service.getDescriptor(canvas);
+
+    expect(drawn).toEqual([{ width: 1024, height: 768 }]);
+    expect(detect.mock.calls[0][0]).not.toBe(canvas);
+    expect(sizeOf(canvas)).toEqual({ width: 4032, height: 3024 });
+  });
+
+  it('frees the temporary canvas once the descriptor is ready', async () => {
+    await service.getDescriptor(image(3024, 4032));
+
+    expect(sizeOf(detect.mock.calls[0][0])).toEqual({ width: 0, height: 0 });
+  });
+
+  it('frees the temporary canvas when no face is found', async () => {
+    detect.mockResolvedValue(undefined);
+
+    await expect(service.getDescriptor(image(3024, 4032))).rejects.toThrowError('Yuz topilmadi');
+    expect(sizeOf(detect.mock.calls[0][0])).toEqual({ width: 0, height: 0 });
   });
 });
 
