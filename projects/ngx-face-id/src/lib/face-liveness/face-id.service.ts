@@ -3,6 +3,7 @@ import { NGX_FACE_ID_CONFIG } from '@utamuratov/ngx-face-id/config';
 import { defer, Observable } from 'rxjs';
 import { faceAlignment, FaceRecognitionNet } from './face-recognition-net';
 import { euclideanDistance, HumanEngine } from './human-engine';
+import { releaseCanvas, toInputCanvas } from './input-canvas';
 
 export type FaceVerifyStatus = 'PASS' | 'SHUBHALI' | 'FAIL';
 
@@ -163,18 +164,22 @@ export class FaceIdService {
    * Rasmdagi yuz descriptor'i (128 o'lcham, uzunligi 1). Yuzni Human topadi, dlib uslubida
    * tekislanadi, descriptor'ni face-api'ning yuzni tanish tarmog'i beradi.
    * 2.x da saqlangan descriptor'lar bilan solishtirib bo'lmaydi: ularni qayta hisoblang.
+   * Uzun tomoni 1024 px dan katta rasm oldin kichraytiriladi (input-canvas.ts).
    * Yuz bo'lmasa Error('Yuz topilmadi').
    */
   async getDescriptor(img: HTMLImageElement | HTMLCanvasElement): Promise<Float32Array> {
     const net = await this.recognition();
-    // Rasm asl o'lchamida: <img> sahifada kichik ko'rsatilsa ham detektor va qirqim bir xil piksellarda
-    const canvas = toCanvas(img);
-    const face = await this.engine.detect(canvas, { antispoof: false });
-    const alignment = faceAlignment(face?.mesh);
-    if (!alignment) {
-      throw new Error('Yuz topilmadi');
+    const canvas = toInputCanvas(img);
+    try {
+      const face = await this.engine.detect(canvas, { antispoof: false });
+      const alignment = faceAlignment(face?.mesh);
+      if (!alignment) {
+        throw new Error('Yuz topilmadi');
+      }
+      return await net.descriptor(canvas, alignment);
+    } finally {
+      if (canvas !== img) releaseCanvas(canvas);
     }
-    return net.descriptor(canvas, alignment);
   }
 
   async compareFaces(oldImg: HTMLImageElement, newImg: HTMLImageElement) {
@@ -329,13 +334,4 @@ export class FaceIdService {
       return this.evaluateFrames(frameDistances);
     });
   }
-}
-
-function toCanvas(img: HTMLImageElement | HTMLCanvasElement): HTMLCanvasElement {
-  if (img instanceof HTMLCanvasElement) return img;
-  const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth || img.width;
-  canvas.height = img.naturalHeight || img.height;
-  canvas.getContext('2d')!.drawImage(img, 0, 0, canvas.width, canvas.height);
-  return canvas;
 }
